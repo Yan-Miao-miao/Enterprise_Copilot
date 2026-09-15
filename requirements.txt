@@ -1,0 +1,27 @@
+﻿# --- Web 框架 ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+
+# --- 配置管理 ---
+pydantic==2.10.4
+pydantic-settings==2.7.0
+
+# --- 数据库（Sprint 0-4 用 SQLite，Sprint 5 换 MySQL）---
+sqlalchemy[asyncio]==2.0.36
+aiosqlite==0.20.0
+alembic==1.14.0
+
+# --- 认证与安全（Sprint 1 用）---
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+
+# --- 日志 ---
+structlog==24.4.0
+
+# --- HTTP 客户端（调 LLM API）---
+httpx==0.28.1
+openai==1.59.6
+
+# --- 测试 ---
+pytest==8.3.4
+pytest-asyncio==0.25.0

@@ -1,0 +1,43 @@
+# ===== 环境与密钥（绝不提交）=====
+.env
+.env.*
+!.env.example
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# ===== 本地临时/草稿目录（沙箱残留等，不入库）=====
+.tmp/
+.tmp*/
+tmpx/
+tmp/
+
+# ===== 数据库文件（本地 SQLite）=====
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# ===== 上传/向量数据 =====
+uploads/
+qdrant_storage/
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+
+# ===== 文档临时产物 =====
+docs/extracted/*.tmp
