@@ -70,7 +70,7 @@
 
 | Sprint | 目标 | 状态 |
 |---|---|---|
-| Sprint 0 | 项目初始化：工程骨架、配置管理、日志、数据库连接、Docker 环境 | 🔄 进行中 |
+| Sprint 0 | 项目初始化：工程骨架、配置管理、日志、数据库连接、Docker 环境 | ✅ **已完成**（Docker 待 Sprint 5 前处理） |
 | Sprint 1 | 用户系统：注册登录、JWT、角色权限、MySQL 模型 | ⬜ 未开始 |
 | Sprint 2 | 知识库系统：上传、解析、Chunk、Embedding、向量存储 | ⬜ 未开始 |
 | Sprint 3 | RAG 问答：对话接口、Hybrid Search、Reranker、引用来源、历史 | ⬜ 未开始 |
@@ -82,11 +82,82 @@
 
 ## 附：Sprint 0 任务清单
 
-- [ ] 创建项目仓库结构（backend/ frontend/ docs/ 等）
-- [ ] Python 虚拟环境与依赖管理
-- [ ] FastAPI 应用初始化（分层目录 + 健康检查接口）
-- [ ] 配置管理（pydantic-settings + .env）
-- [ ] 数据库连接（SQLAlchemy 异步 + SQLite）
-- [ ] 结构化日志
-- [ ] Docker 环境验证（Docker Desktop 可用）
-- [ ] 打通 DeepSeek API 连通性验证脚本
+- [x] 创建项目仓库结构（backend/ frontend/ docs/ 等）
+- [x] Python 虚拟环境与依赖管理
+- [x] FastAPI 应用初始化（分层目录 + 健康检查接口）
+- [x] 配置管理（pydantic-settings + .env）
+- [x] 数据库连接（SQLAlchemy 异步 + SQLite）
+- [x] 结构化日志（structlog + request_id 链路追踪）
+- [ ] Docker 环境验证（Docker Desktop 守护进程起不来，推迟到 Sprint 5 前处理）
+- [x] 打通 DeepSeek / 硅基流动 API 连通性验证脚本
+
+---
+
+## 附：Sprint 0 完成时的验证结果
+
+验证时间：Sprint 0 结束时。以下均为**真实执行结果**，非推断。
+
+### 单元测试
+
+```
+19 passed in 0.19s
+```
+覆盖：配置读取与类型转换（14 例）、健康检查接口（5 例）。
+
+运行方式：
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m pytest
+```
+
+### 模型服务连通性（scripts/check_models.py）
+
+| 服务 | 结果 |
+|---|---|
+| DeepSeek `deepseek-chat` | ✅ 正常回复，45 tokens |
+| 硅基流动 `BAAI/bge-m3` | ✅ 1024 维，与 `EMBEDDING_DIMENSION` 配置一致 |
+| 语义相似度校验 | ✅ 相关句 0.7171 > 无关句 0.5607 |
+| 硅基流动 `BAAI/bge-reranker-v2-m3` | ✅ 最相关文档排首位（0.5715 vs 0.0024 / 0.0007）|
+
+运行方式：
+```powershell
+cd backend
+..\.venv\Scripts\python.exe ..\scripts\check_models.py
+```
+
+### 接口验证
+
+| 接口 | 结果 |
+|---|---|
+| `GET /api/v1/health` | `200 {"status":"ok","app_name":"Enterprise Copilot","env":"local","version":"0.1.0"}` |
+| `GET /api/v1/ready` | `{"status":"ok","checks":{"database":"ok"}}`（真实执行了 `SELECT 1`） |
+| `X-Request-ID` 透传 | 上游传入的 id 被原样复用，实现全链路追踪 |
+| `GET /openapi.json` | 正常生成，含全部接口定义 |
+
+启动开发服务器：
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+# 交互式文档：http://127.0.0.1:8000/docs
+```
+
+---
+
+## 附：环境踩坑记录
+
+这些问题在 Sprint 0 期间实际遇到并已解决，记录备用。
+
+| # | 问题 | 根因 | 解法 |
+|---|---|---|---|
+| 1 | `python -m venv` 创建后 venv 内无 pip | DSH 沙箱（workspace-write）不允许子进程在临时目录创建/写入文件，`ensurepip` 引导失败 | 需要一次 `danger-full-access` 权限来创建虚拟环境 |
+| 2 | `CORS_ORIGINS` 导致应用启动崩溃 | pydantic-settings 对 `list` 字段默认在**读取源头**执行 `json.loads()`，早于 `field_validator` | 设置 `enable_decoding=False`，让原始字符串交给校验器解析 |
+| 3 | pytest 输出无意义的缓存权限 warning | pytest 缓存写入使用临时文件，被沙箱拒绝 | `pytest.ini` 加 `-p no:cacheprovider` |
+| 4 | Docker Desktop 启动后守护进程未就绪 | `com.docker.service` 处于 Stopped，且沙箱拒绝 `wsl.exe` 调用（`E_ACCESSDENIED`） | 推迟到 Sprint 5 前专门处理；Sprint 0-4 无需 Docker |
+| 5 | Windows 控制台输出 emoji 报 `UnicodeEncodeError` | 控制台默认 GBK 编码 | 设 `PYTHONUTF8=1` 与 `PYTHONIOENCODING=utf-8` |
+
+### 安全事件记录
+
+项目初期曾误将真实 API 密钥写入 `backend/.env.example`（该文件会提交到 Git）。
+经查证：**两个密钥均未进入 Git 历史**（遍历全部 git 对象搜索确认无匹配），
+`backend/.env` 已被 `.gitignore` 正确排除。事后已轮换 DeepSeek 密钥并规范文件用途。
+

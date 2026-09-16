@@ -1,0 +1,274 @@
+"""应用配置管理。
+
+设计要点
+--------
+1. 所有配置集中在这一个 Settings 类中，其他地方一律 `from app.core.config import settings`。
+   禁止在业务代码里出现 `os.getenv(...)` —— 那样配置就散落各处、无法统一校验。
+
+2. 值来源于（优先级从高到低）：
+      真实环境变量  >  backend/.env 文件  >  本文件中的默认值
+   这样 Docker / CI 里可以直接注入环境变量，本地开发则靠 .env，行为一致。
+
+3. 字段名与 backend/.env 中的变量名**逐一大写对应**，便于互相查找。
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# ---------------------------------------------------------------------------
+# 路径基准
+# ---------------------------------------------------------------------------
+# 本文件位于 backend/app/core/config.py
+#   parents[0] = backend/app/core
+#   parents[1] = backend/app
+#   parents[2] = backend          <- 项目后端的根目录
+#
+# 为什么需要它：.env 里的 DATABASE_URL 写的是相对路径 "./data/app.db"。
+# 如果直接拿这个相对路径用，最终落到哪个目录取决于「你在哪里执行命令」，
+# 从项目根目录跑和从 backend/ 跑会生成两个不同的数据库文件 —— 这是个隐蔽的坑。
+# 所以我们统一以 backend/ 为基准，把相对路径转成绝对路径。
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """全局配置对象。实例化时即完成读取 + 类型转换 + 校验。"""
+
+    # SettingsConfigDict 是 pydantic-settings v2 的配置方式（v1 用的是内部 class Config）
+    model_config = SettingsConfigDict(
+        # .env 文件的绝对路径。即使从任意目录启动服务也能正确找到
+        env_file=BACKEND_DIR / ".env",
+        # 使用 UTF-8 读取，否则中文注释在某些 Windows 环境下会乱码
+        env_file_encoding="utf-8",
+        # 允许 .env 中存在 Settings 类里没有定义的变量。
+        # 设为 False 会更严格（能帮你发现拼错的变量名），但也会因为注释/临时变量而报错。
+        # 这里选 True，代价是变量名拼错时不会报错 —— 所以下面所有字段都要仔细核对。
+        extra="ignore",
+        # 大小写不敏感：.env 里写 app_name 或 APP_NAME 都能读到
+        case_sensitive=False,
+        # ⚠️ 关键设置，踩过坑：默认值为 True 时，pydantic-settings 会对
+        # list / dict 这类「复杂类型」字段在读取源头就执行 json.loads()。
+        # 这意味着 .env 里必须写 ["http://a.com"] 这种 JSON 格式，
+        # 而且这个解码发生在 field_validator 之前 —— 校验器根本没机会介入，
+        # 直接抛 SettingsError 导致应用启动失败。
+        # 关掉它之后，.env 的值会以原始字符串形式交给下面的校验器自行解析，
+        # 于是就能支持更符合直觉的逗号分隔写法。
+        enable_decoding=False,
+    )
+
+    # =======================================================================
+    # 应用基础配置
+    # =======================================================================
+    APP_NAME: str = "Enterprise Copilot"
+    APP_ENV: Literal["local", "dev", "staging", "prod"] = "local"
+    APP_DEBUG: bool = False
+    APP_HOST: str = "127.0.0.1"
+    APP_PORT: int = 8000
+    CORS_ORIGINS: list[str] = Field(default_factory=list)
+
+    # =======================================================================
+    # 数据库
+    # =======================================================================
+    DATABASE_URL: str = "sqlite+aiosqlite:///./data/app.db"
+    DATABASE_ECHO: bool = False
+    DATABASE_POOL_SIZE: int = 10
+    DATABASE_MAX_OVERFLOW: int = 20
+
+    # =======================================================================
+    # JWT 认证
+    # =======================================================================
+    JWT_SECRET_KEY: str = "CHANGE_ME"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # =======================================================================
+    # LLM —— 对话模型（DeepSeek）
+    # =======================================================================
+    # 注意：DeepSeek 兼容 OpenAI 协议，所以我们用 openai SDK 调用，
+    # 只把 base_url 指向 DeepSeek 即可。换供应商 = 改这一个变量。
+    LLM_BASE_URL: str = "https://api.deepseek.com/v1"
+    LLM_API_KEY: str = ""
+    LLM_MODEL: str = "deepseek-chat"
+    LLM_TEMPERATURE: float = 0.1
+    LLM_MAX_TOKENS: int = 2048
+    LLM_TIMEOUT: int = 60
+
+    # =======================================================================
+    # Embedding —— 向量化（硅基流动）
+    # =======================================================================
+    # 为什么和 LLM 分开配置？因为 DeepSeek 没有 Embedding 接口，
+    # 这两组配置指向**不同的服务商**。这是本项目第一个「多供应商」设计点。
+    EMBEDDING_BASE_URL: str = "https://api.siliconflow.cn/v1"
+    EMBEDDING_API_KEY: str = ""
+    EMBEDDING_MODEL: str = "BAAI/bge-m3"
+    EMBEDDING_DIMENSION: int = 1024
+    EMBEDDING_BATCH_SIZE: int = 32
+
+    # =======================================================================
+    # Rerank —— 重排序（硅基流动）
+    # =======================================================================
+    RERANK_BASE_URL: str = "https://api.siliconflow.cn/v1"
+    RERANK_API_KEY: str = ""
+    RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
+    RETRIEVAL_TOP_K: int = 20
+    RERANK_TOP_N: int = 5
+
+    # =======================================================================
+    # 向量数据库
+    # =======================================================================
+    QDRANT_MODE: Literal["local", "server"] = "local"
+    QDRANT_PATH: str = "./data/qdrant"
+    QDRANT_URL: str = "http://127.0.0.1:6333"
+    QDRANT_COLLECTION: str = "enterprise_knowledge"
+
+    # =======================================================================
+    # 异步任务
+    # =======================================================================
+    TASK_BACKEND: Literal["background", "celery"] = "background"
+    CELERY_BROKER_URL: str = "amqp://guest:guest@127.0.0.1:5672//"
+    CELERY_RESULT_BACKEND: str = "redis://127.0.0.1:6379/0"
+
+    # =======================================================================
+    # 文件上传
+    # =======================================================================
+    UPLOAD_DIR: str = "./data/uploads"
+    MAX_UPLOAD_SIZE_MB: int = 50
+
+    # =======================================================================
+    # 日志
+    # =======================================================================
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    LOG_FORMAT: Literal["console", "json"] = "console"
+
+    # =======================================================================
+    # 校验器
+    # =======================================================================
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, v: object) -> object:
+        """把逗号分隔的字符串转成列表。
+
+        为什么必须手写？因为环境变量只能是字符串。
+        .env 里写的是 `CORS_ORIGINS=http://a.com,http://b.com`，
+        而 pydantic 对 list[str] 默认只接受 JSON 形式 `["http://a.com"]`。
+        没有这个校验器，启动时会直接抛 ValidationError。
+
+        另外要兼顾三种输入：字符串（来自 .env）、列表（来自代码默认值/测试）、空值。
+        """
+        if isinstance(v, str):
+            # 空字符串 -> 空列表，避免出现 [""] 这种脏数据
+            if not v.strip():
+                return []
+            return [item.strip() for item in v.split(",") if item.strip()]
+        return v
+
+    # =======================================================================
+    # 派生属性
+    # =======================================================================
+    # 下面这些不是配置项，而是从配置推导出来的便捷值。
+    # 用 property 而不是字段，因为它们不应该被 .env 覆盖。
+    # 前缀加下划线之外的命名要注意：pydantic 会忽略以 _ 开头的属性，
+    # 所以用普通名字 + @property 是安全的。
+    # =======================================================================
+
+    @property
+    def is_development(self) -> bool:
+        """是否处于本地/开发环境。用于决定是否开启详细报错、是否暴露 API 文档。"""
+        return self.APP_ENV in ("local", "dev")
+
+    @property
+    def is_sqlite(self) -> bool:
+        """当前是否使用 SQLite。
+
+        用途：SQLite 不需要连接池参数，Sprint 5 换 MySQL 时才启用。
+        业务代码里可以用它做分支，避免把数据库差异硬编码到各处。
+        """
+        return self.DATABASE_URL.startswith("sqlite")
+
+    @property
+    def sync_database_url(self) -> str:
+        """把异步驱动换成同步驱动。
+
+        用途：Alembic 数据库迁移和 pytest 的部分场景需要同步连接。
+        例：sqlite+aiosqlite:///x.db -> sqlite:///x.db
+        """
+        return self.DATABASE_URL.replace("+aiosqlite", "").replace("+aiomysql", "+pymysql")
+
+    @property
+    def resolved_database_url(self) -> str:
+        """把 DATABASE_URL 中的相对路径解析为基于 backend/ 的绝对路径。
+
+        这是为了解决前面提到的「在哪个目录启动服务」的坑。
+        SQLite 特有的处理，MySQL 的 URL 不含文件路径，原样返回。
+        """
+        if not self.is_sqlite:
+            return self.DATABASE_URL
+
+        prefix = "sqlite+aiosqlite:///"
+        if not self.DATABASE_URL.startswith(prefix):
+            return self.DATABASE_URL
+
+        raw_path = self.DATABASE_URL[len(prefix):]
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = (BACKEND_DIR / path).resolve()
+        # 确保父目录存在，否则 SQLite 首次连接会因目录不存在而失败
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return f"{prefix}{path.as_posix()}"
+
+    def validate_for_startup(self) -> None:
+        """启动时的配置自检。
+
+        为什么需要它：很多配置错误（比如忘了填 API Key）如果在第一次调用
+        LLM 时才暴露，排查成本很高。我们在应用启动时就主动检查并给出
+        明确的修复指引，这叫「快速失败（fail fast）」。
+
+        注意：只在非测试环境严格校验，避免 pytest 需要真实密钥才能跑。
+        """
+        problems: list[str] = []
+
+        if self.JWT_SECRET_KEY in ("", "CHANGE_ME"):
+            problems.append("JWT_SECRET_KEY 未配置，请在 backend/.env 中设置")
+
+        if self.APP_ENV == "prod":
+            # 生产环境必须把三组密钥都配好
+            if not self.LLM_API_KEY:
+                problems.append("LLM_API_KEY 未配置（生产环境必需）")
+            if not self.EMBEDDING_API_KEY:
+                problems.append("EMBEDDING_API_KEY 未配置（生产环境必需）")
+            if self.APP_DEBUG:
+                problems.append("生产环境不应开启 APP_DEBUG")
+
+        if problems:
+            detail = "\n".join(f"  - {p}" for p in problems)
+            raise RuntimeError(f"配置校验失败，请修复后重试：\n{detail}")
+
+
+# ---------------------------------------------------------------------------
+# 单例访问
+# ---------------------------------------------------------------------------
+# @lru_cache 的作用：第一次调用 get_settings() 时读取并解析 .env，
+# 之后所有调用都直接返回同一个对象。
+#
+# 为什么要单例？Settings() 每次实例化都会重新读文件、跑校验，有性能开销；
+# 更重要的是，如果多处各自实例化，配置就不再是「唯一事实来源」了。
+#
+# 为什么用函数而不是模块级 `settings = Settings()`？
+# 因为模块级实例化会在 **import 时就执行**，如果 .env 配置有误，
+# 报错发生在 import 阶段 —— 那会让 pytest 收集用例时就直接崩溃，
+# 错误信息也难定位。用函数延迟到真正需要时才创建，更可控。
+# ---------------------------------------------------------------------------
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """获取全局唯一的配置实例（带缓存）。"""
+    return Settings()
+
+
+# 便捷别名：绝大多数场景直接用它
+settings = get_settings()

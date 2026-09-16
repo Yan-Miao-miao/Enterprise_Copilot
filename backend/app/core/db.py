@@ -1,0 +1,126 @@
+"""数据库连接与会话管理。
+
+架构说明（这是个重要设计点，但保持简短）：
+    engine      -> 全局唯一，管理连接池，进程启动时创建一次
+    sessionmaker-> 会话工厂，每个请求创建一个 Session
+    get_db()    -> FastAPI 依赖注入用的生成器，请求结束自动关闭会话
+
+为什么 Session 必须「一个请求一个」而不是全局共享：
+SQLAlchemy 的 Session 内部维护身份映射（identity map）和事务状态，不是线程安全的。
+多个请求共用一个 Session 会导致事务互相污染、数据串台。
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
+
+from app.core.config import settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class Base(DeclarativeBase):
+    """所有 ORM 模型的基类。
+
+    Sprint 1 定义模型时继承它：
+        class User(Base):
+            __tablename__ = "users"
+            ...
+    """
+
+
+def _build_engine() -> AsyncEngine:
+    """创建异步引擎。
+
+    SQLite 与 MySQL 的连接参数差异很大，这里做条件分支：
+      - SQLite 不支持连接池大小配置，传了会报错
+      - MySQL 需要连接池来复用以降低握手开销
+    """
+    if settings.is_sqlite:
+        # SQLite 的连接参数通过 URL query 传递（aiosqlite 驱动）
+        return create_async_engine(
+            settings.resolved_database_url,
+            echo=settings.DATABASE_ECHO,
+            # SQLite 默认禁止跨线程使用连接，FastAPI 的协程调度会触发这个限制
+            connect_args={"check_same_thread": False},
+        )
+
+    return create_async_engine(
+        settings.resolved_database_url,
+        echo=settings.DATABASE_ECHO,
+        pool_size=settings.DATABASE_POOL_SIZE,
+        max_overflow=settings.DATABASE_MAX_OVERFLOW,
+        # 防止 MySQL 8 小时后自动断开空闲连接导致的 "server has gone away"
+        pool_recycle=3600,
+        # 取连接前先探活，避免拿到已失效的连接
+        pool_pre_ping=True,
+    )
+
+
+# 全局唯一引擎与会话工厂
+engine: AsyncEngine = _build_engine()
+
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    # expire_on_commit=False 很重要：
+    # 默认 True 时，commit 后对象的所有属性会失效，再访问会触发新的查询。
+    # 在异步场景下这种隐式 IO 会导致 MissingGreenlet 错误。
+    expire_on_commit=False,
+    autoflush=False,
+)
+
+
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """FastAPI 依赖注入：为每个请求提供独立的数据库会话。
+
+    用法：
+        @router.get("/users")
+        async def list_users(db: AsyncSession = Depends(get_db)):
+            ...
+
+    异常安全：即使接口抛异常，finally 也会关闭会话，不会泄漏连接。
+    这里不做自动 commit —— 由业务代码显式提交，避免「意外写入」。
+    """
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            # 出错时回滚，保证不会留下半完成的事务
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
+
+
+async def init_db() -> None:
+    """建表。
+
+    注意：这是开发期的便捷方式（create_all）。
+    Sprint 5 会引入 Alembic 做正式的数据库迁移 ——
+    create_all 只会「创建不存在的表」，**不会修改已有表结构**，
+    所以一旦线上有数据就不能再靠它改 schema。
+
+    当前还没有任何模型，所以这里只是验证数据库连接是否可用。
+    """
+    # 必须先 import 所有模型，它们才会注册到 Base.metadata。
+    # 目前 models 目录还是空的，Sprint 1 加模型后在这里导入：
+    #     from app.models import user, document, conversation  # noqa: F401
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    logger.info("数据库初始化完成", dialect=engine.dialect.name, tables=len(Base.metadata.tables))
+
+
+async def close_db() -> None:
+    """关闭引擎，释放所有连接。应用关闭时调用。"""
+    await engine.dispose()
+    logger.info("数据库连接已关闭")

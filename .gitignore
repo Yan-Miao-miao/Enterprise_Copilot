@@ -21,6 +21,7 @@ htmlcov/
 .tmp*/
 tmpx/
 tmp/
+pytest-cache-files-*/
 
 # ===== 数据库文件（本地 SQLite）=====
 *.db

@@ -1,0 +1,140 @@
+"""FastAPI 应用入口。
+
+启动方式（在 backend/ 目录下）：
+    uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+--reload 会在代码改动时自动重启，仅开发用。
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.v1.router import api_router
+from app.core.config import settings
+from app.core.db import close_db, init_db
+from app.core.logging import (
+    bind_request_id,
+    clear_request_context,
+    get_logger,
+    setup_logging,
+)
+
+# 日志必须最先初始化，否则后续模块的 import 期日志会丢失
+setup_logging()
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """应用生命周期钩子。
+
+    yield 之前 = 启动时执行（建连接池、建表、预热模型）
+    yield 之后 = 关闭时执行（释放资源）
+
+    为什么不用已废弃的 @app.on_event("startup")：
+    lifespan 能保证「启动」和「关闭」写在同一处，资源配对不易遗漏。
+    """
+    # ---------- 启动 ----------
+    logger.info(
+        "应用启动中",
+        app_name=settings.APP_NAME,
+        env=settings.APP_ENV,
+        debug=settings.APP_DEBUG,
+        llm_model=settings.LLM_MODEL,
+        embedding_model=settings.EMBEDDING_MODEL,
+    )
+
+    # 启动自检：配置有致命问题时立即失败，而不是等第一个请求进来才炸
+    settings.validate_for_startup()
+
+    await init_db()
+    logger.info("应用启动完成")
+
+    yield
+
+    # ---------- 关闭 ----------
+    logger.info("应用正在关闭")
+    await close_db()
+    logger.info("应用已关闭")
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version="0.1.0",
+    description="企业内部 AI 知识管理与智能办公助手",
+    lifespan=lifespan,
+    # 生产环境关闭交互式文档，避免暴露内部接口结构
+    docs_url="/docs" if settings.is_development else None,
+    redoc_url="/redoc" if settings.is_development else None,
+    openapi_url="/openapi.json" if settings.is_development else None,
+)
+
+
+# ---------------------------------------------------------------------------
+# 中间件
+# ---------------------------------------------------------------------------
+# 注意：中间件执行顺序是「后添加的先执行」（像洋葱一样包在外面）。
+# 所以 CORS 最后添加 = 最外层，能覆盖所有响应，包括异常响应。
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next) -> Response:
+    """为每个请求生成 request_id，记录耗时，并输出访问日志。
+
+    request_id 的价值：一次请求会穿过 api -> service -> repository 多层，
+    每层都可能打日志。有了 request_id，你就能在成千上万条日志里
+    把属于同一次请求的日志全部捞出来，这对排查线上问题几乎不可或缺。
+    """
+    # 优先复用上游（网关/前端）传来的 request_id，便于全链路追踪
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
+    bind_request_id(request_id)
+
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        # 未捕获异常也要记录，否则日志里看不到失败的请求
+        logger.exception(
+            "请求处理异常",
+            method=request.method,
+            path=request.url.path,
+            duration_ms=round((time.perf_counter() - start) * 1000, 2),
+        )
+        raise
+    else:
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        logger.info(
+            "请求完成",
+            method=request.method,
+            path=request.url.path,
+            status_code=response.status_code,
+            duration_ms=duration_ms,
+        )
+        # 把 request_id 回传给客户端，方便用户报障时直接提供这个编号
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        # 必须清理，否则 request_id 会残留到下一个请求（协程复用同一上下文）
+        clear_request_context()
+
+
+# ---------------------------------------------------------------------------
+# 路由挂载
+# ---------------------------------------------------------------------------
+# 所有接口统一挂在 /api/v1 下，便于将来并行支持 /api/v2
+app.include_router(api_router, prefix="/api/v1")
