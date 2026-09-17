@@ -109,12 +109,19 @@ async def init_db() -> None:
     Sprint 5 会引入 Alembic 做正式的数据库迁移 ——
     create_all 只会「创建不存在的表」，**不会修改已有表结构**，
     所以一旦线上有数据就不能再靠它改 schema。
-
-    当前还没有任何模型，所以这里只是验证数据库连接是否可用。
     """
-    # 必须先 import 所有模型，它们才会注册到 Base.metadata。
-    # 目前 models 目录还是空的，Sprint 1 加模型后在这里导入：
-    #     from app.models import user, document, conversation  # noqa: F401
+    # ⚠️ 关键步骤：必须先 import 所有模型，它们才会注册到 Base.metadata。
+    #
+    # SQLAlchemy 的模型类只在「被 import 时」才向 Base.metadata 注册自己。
+    # 如果这里不导入，create_all 看到的 metadata 是空的，
+    # 表就永远不会被创建 —— 而且不会有任何报错，只是查询时报 "no such table"。
+    #
+    # 这个 import 必须写在函数内部而不是文件顶部：
+    # 放在顶部会导致循环导入（models.user 需要从本模块导入 Base）。
+    #
+    # 📌 每新增一个模型，都要在这里补上导入。
+    from app.models import user  # noqa: F401
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     logger.info("数据库初始化完成", dialect=engine.dialect.name, tables=len(Base.metadata.tables))
