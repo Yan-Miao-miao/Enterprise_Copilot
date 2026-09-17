@@ -154,6 +154,7 @@ cd backend
 | 3 | pytest 输出无意义的缓存权限 warning | pytest 缓存写入使用临时文件，被沙箱拒绝 | `pytest.ini` 加 `-p no:cacheprovider` |
 | 4 | Docker Desktop 启动后守护进程未就绪 | `com.docker.service` 处于 Stopped，且沙箱拒绝 `wsl.exe` 调用（`E_ACCESSDENIED`） | 推迟到 Sprint 5 前专门处理；Sprint 0-4 无需 Docker |
 | 5 | Windows 控制台输出 emoji 报 `UnicodeEncodeError` | 控制台默认 GBK 编码 | 设 `PYTHONUTF8=1` 与 `PYTHONIOENCODING=utf-8` |
+| 6 | `pwd_context.hash()` 直接崩溃 | `passlib 1.7.4` 与 `bcrypt 5.0.0` 不兼容：passlib 读 `bcrypt.__about__.__version__`（4.1 已移除），且其初始化自检用 >72 字节密码（bcrypt 4.1+ 改为抛异常） | 弃用 passlib，改为直接调用 `bcrypt` 库的 `hashpw`/`gensalt`/`checkpw`。passlib 自 2020 年停止维护，不宜依赖 |
 
 ### 安全事件记录
 

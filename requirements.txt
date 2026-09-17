@@ -1,4 +1,4 @@
-﻿# --- Web 框架 ---
+# --- Web 框架 ---
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 
@@ -13,7 +13,10 @@ alembic==1.14.0
 
 # --- 认证与安全（Sprint 1 用）---
 python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
+# 密码哈希。刻意不用 passlib：它 1.7.4（2020年）后停止维护，
+# 且与 bcrypt>=4.1 不兼容（读 __about__ 属性失败、72字节自检抛异常）会直接崩溃。
+# bcrypt 库本身已提供 hashpw / gensalt / checkpw，无需额外封装层。
+bcrypt==5.0.0
 
 # --- 日志 ---
 structlog==24.4.0
