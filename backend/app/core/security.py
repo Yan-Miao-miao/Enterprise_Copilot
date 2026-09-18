@@ -24,6 +24,10 @@ from __future__ import annotations
 
 import bcrypt
 
+from datetime import datetime, timedelta, timezone
+from jose import jwt, JWTError
+from app.core.config import settings
+
 # bcrypt 的工作因子（cost）。表示执行 2^COST 轮运算。
 #   cost=10 -> 约 60ms     cost=12 -> 约 250ms     cost=14 -> 约 1s
 # 12 是当前业界推荐的平衡点：用户登录等待无感，但爆破成本提高约 4000 倍。
@@ -129,3 +133,55 @@ def needs_rehash(password_hash: str) -> bool:
         return cost < BCRYPT_ROUNDS
     except (ValueError, IndexError, AttributeError):
         return True
+
+SECRET_KEY = settings.JWT_SECRET_KEY
+ALGORITHM = settings.JWT_ALGORITHM
+ACCESS_TOKEN_EXPIRE = timedelta(minutes = settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
+REFRESH_TOKEN_EXPIRE = timedelta(days = settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS)
+
+def _create_token(subject: str | int, expires_delta: timedelta, token_type: str) -> str:
+    expire = datetime.now(timezone.utc) + expires_delta
+    payload = {
+        "sub": str(subject),
+        "exp": expire,
+        "type": token_type,
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+def create_access_token(subject: str | int, expires_delta: timedelta | None = None) -> str:
+    """签发 access token。
+
+    subject = 用户标识（一般用 user.id）。
+    """
+    if expires_delta is None:
+        expires_delta = ACCESS_TOKEN_EXPIRE
+    return _create_token(subject, expires_delta, "access")
+
+def create_refresh_token(subject: str | int) -> str:
+    """签发 refresh token。有效期比 access token 长得多。"""
+    return _create_token(subject, REFRESH_TOKEN_EXPIRE, "refresh")
+
+def decode_token(token: str, expected_type: str | None = None) -> dict | None:
+    """解码并验证 token。失败返回 None，不抛异常（和 verify_password 同一原则）。
+
+    以下情况统一返回 None：
+        - token 为 None、空字符串或非字符串类型
+        - 格式非法
+        - 签名不匹配（被篡改、或用别的密钥签发）
+        - 已过期
+        - expected_type 非 None 且与 token 中的 type 不一致
+    """
+    # 前置检查：不满足契约的输入直接拒绝。
+    # 必要性：python-jose 内部会调用 token.rsplit()，传入 None 时抛 AttributeError
+    # 而不是 JWTError，下面的 except 捕获不到，会导致接口 500 而不是返回 401。
+    if not isinstance(token, str) or not token:
+        return None
+
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        return None
+    # 校验放在 try 外面
+    if expected_type is not None and payload.get("type") != expected_type:
+        return None
+    return payload
