@@ -155,6 +155,39 @@ cd backend
 | 4 | Docker Desktop 启动后守护进程未就绪 | `com.docker.service` 处于 Stopped，且沙箱拒绝 `wsl.exe` 调用（`E_ACCESSDENIED`） | 推迟到 Sprint 5 前专门处理；Sprint 0-4 无需 Docker |
 | 5 | Windows 控制台输出 emoji 报 `UnicodeEncodeError` | 控制台默认 GBK 编码 | 设 `PYTHONUTF8=1` 与 `PYTHONIOENCODING=utf-8` |
 | 6 | `pwd_context.hash()` 直接崩溃 | `passlib 1.7.4` 与 `bcrypt 5.0.0` 不兼容：passlib 读 `bcrypt.__about__.__version__`（4.1 已移除），且其初始化自检用 >72 字节密码（bcrypt 4.1+ 改为抛异常） | 弃用 passlib，改为直接调用 `bcrypt` 库的 `hashpw`/`gensalt`/`checkpw`。passlib 自 2020 年停止维护，不宜依赖 |
+| 7 | `decode_token(None)` 抛 `AttributeError` 而非返回 `None` | python-jose 内部执行 `token.rsplit()`，非字符串输入抛的不是 `JWTError`，`except JWTError` 捕获不到，会导致接口 500 | 在 `decode_token` 开头加 `isinstance(token, str)` 前置检查 |
+
+### 工具使用事故（教训）
+
+| 事故 | 原因 | 正确做法 |
+|---|---|---|
+| 用 `git checkout <file>` 想撤销自己的一行临时改动，结果把该文件**全部未提交修改**回滚到上次提交，用户刚写的 JWT 实现被清空 | 误以为 `git checkout <file>` 是「撤销局部修改」，实际是「整体恢复到 HEAD」 | 只改自己写的那几行，用编辑工具改回去；或先用 `git stash` 保存；或在编辑前就复制备份。**永远不要在含有他人未提交工作的文件上执行 `git checkout`/`git restore`** |
+
+---
+
+## 附：Sprint 1 进度
+
+| 子步骤 | 内容 | 状态 |
+|---|---|---|
+| 1.1 | User 模型与表结构 | ✅ 完成 |
+| 1.2 | 密码哈希（bcrypt） | ✅ 完成 |
+| 1.3 | JWT 令牌签发与校验 | ✅ 完成 |
+| 1.4 | 用户注册接口 | ⬜ 进行中 |
+| 1.5 | 用户登录接口 | ⬜ |
+| 1.6 | 获取当前用户的依赖注入 | ⬜ |
+| 1.7 | 角色权限控制 | ⬜ |
+
+### 测试进度
+
+当前 **90 passed**，分布：
+
+| 文件 | 用例数 | 覆盖内容 |
+|---|---|---|
+| `tests/test_config.py` | 14 | 配置读取、类型转换、派生属性 |
+| `tests/test_health.py` | 5 | 健康检查接口、request_id |
+| `tests/test_user_model.py` | 8 | 模型约束、默认值、时间戳、唯一性 |
+| `tests/test_security.py` | 26 | 密码哈希、盐、边界值、性能特征 |
+| `tests/test_jwt.py` | 37 | 签发、解码、篡改、伪造、类型混用、畸形输入 |
 
 ### 安全事件记录
 
