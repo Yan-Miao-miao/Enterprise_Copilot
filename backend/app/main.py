@@ -76,6 +76,8 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.is_development else None,
 )
 
+from app.core.error_handlers import register_exception_handler
+register_exception_handler(app)
 
 # ---------------------------------------------------------------------------
 # 中间件
