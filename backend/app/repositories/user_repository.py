@@ -35,3 +35,10 @@ class UserRepository:
             raise UserAlreadyExistsError("用户名或邮箱已存在") from e
         await self.db.refresh(user)
         return user
+
+    async def list_all(self) -> list[User]:
+        stmt = select(User).order_by(User.id)
+        result = await self.db.execute(stmt)
+        users = result.scalars().all()
+        return users
+

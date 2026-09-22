@@ -1,6 +1,7 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
+from collections.abc import Callable
 
 from app.core.db import get_db
 from app.core.logging import get_logger
@@ -84,3 +85,10 @@ async def get_current_user(
         raise _unauthorized("user_inactive")
 
     return user
+
+def require_role(*allowed_roles: str):
+    async def _checker(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,detail="权限不足")
+        return current_user
+    return _checker
