@@ -44,3 +44,7 @@ class UserRead(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}   # ← 让 pydantic 能从 ORM 对象读取属性
+
+class UserLogin(BaseModel):
+    username: str
+    password: str

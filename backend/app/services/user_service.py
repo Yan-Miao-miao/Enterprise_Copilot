@@ -1,9 +1,12 @@
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import UserCreate
 from app.models.user import User
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.core.exceptions import UserAlreadyExistsError
+from app.schemas.user import UserLogin
+from app.core.exceptions import InvalidCredentialsError
 
 class UserService:
     def __init__(self, db: AsyncSession) -> None:
@@ -25,4 +28,14 @@ class UserService:
             email = data.email,
             full_name = data.full_name,
         )
+        return user
+
+    async def authenticate(self, data: UserLogin) -> User:
+        user = await self.repo.get_by_username(data.username)
+        if user is None:
+            raise InvalidCredentialsError()
+        if not verify_password(data.password, user.password_hash):
+            raise InvalidCredentialsError()
+        if not user.is_active:
+            raise InvalidCredentialsError()
         return user
