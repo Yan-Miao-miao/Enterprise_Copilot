@@ -7,6 +7,8 @@ from app.services.user_service import UserService
 from app.schemas.token import Token
 from app.core.security import create_access_token, create_refresh_token
 from app.core.config import settings
+from app.api.deps import get_current_user
+from app.models.user import User
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
@@ -32,3 +34,7 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_db)) -> Token:
         refresh_token=refresh,
         expires_in=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES * 60
     )
+
+@router.get("/me", response_model=UserRead, summary="获取当前登录用户")
+async def read_me(current_user: User = Depends(get_current_user)) -> UserRead:
+    return UserRead.model_validate(current_user)
