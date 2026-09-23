@@ -23,6 +23,19 @@
 | 技术架构设计 v1.0 | `docs/Enterprise_Copilot_技术架构设计_v1.0.docx` / `docs/extracted/...md` |
 | 开发路线计划 v1.0 | `docs/Enterprise_Copilot_开发路线计划_v1.0.docx` / `docs/extracted/...md` |
 
+## 2.5 架构图
+
+| 图 | 位置 | 说明 |
+|---|---|---|
+| 后端类图（Sprint 1） | `docs/diagrams/class-diagram.svg` | 逐类核对 `backend/app` 源码生成，含继承 / 组合 / 依赖关系与分层边界 |
+
+**为什么用 SVG 而不是 PNG**：SVG 是纯文本，`git diff` 可读、code review 能看出改了什么；
+Markdown 里可以直接内嵌引用，浏览器打开无损缩放。因此它**像源码一样纳入版本管理**
+（`.gitignore` 中刻意不忽略 `docs/diagrams/*.svg`）。
+
+**维护约定**：每完成一个 Sprint、新增类或改动类之间的关系后，同步更新此图。
+图中虚线灰框表示「目录已建但尚未实现」，Sprint 2 起应逐步把其中的内容画成实框。
+
 ## 3. 已确认的关键决策
 
 | # | 决策项 | 选择 | 理由 |
@@ -71,8 +84,8 @@
 | Sprint | 目标 | 状态 |
 |---|---|---|
 | Sprint 0 | 项目初始化：工程骨架、配置管理、日志、数据库连接、Docker 环境 | ✅ **已完成**（Docker 待 Sprint 5 前处理） |
-| Sprint 1 | 用户系统：注册登录、JWT、角色权限、MySQL 模型 | ⬜ 未开始 |
-| Sprint 2 | 知识库系统：上传、解析、Chunk、Embedding、向量存储 | ⬜ 未开始 |
+| Sprint 1 | 用户系统：注册登录、JWT、角色权限、MySQL 模型 | ✅ **已完成**（含 refresh 换发接口） |
+| Sprint 2 | 知识库系统：上传、解析、Chunk、Embedding、向量存储 | 🚧 进行中（设计中） |
 | Sprint 3 | RAG 问答：对话接口、Hybrid Search、Reranker、引用来源、历史 | ⬜ 未开始 |
 | Sprint 4 | Agent 能力：LangGraph、Tool Calling、多轮上下文 | ⬜ 未开始 |
 | Sprint 5 | 企业工程化：Redis、RabbitMQ、Celery、限流、重试 | ⬜ 未开始 |
@@ -176,12 +189,13 @@ cd backend
 | 1.5 | 用户登录接口 | ✅ 完成 |
 | 1.6 | 获取当前用户的依赖注入 | ✅ 完成 |
 | 1.7 | 角色权限控制 | ✅ 完成 |
+| 1.8 | refresh token 换发接口（`POST /auth/refresh`） | ✅ 完成 |
 
 **Sprint 1 全部完成。**
 
 ### 测试进度
 
-当前 **165 passed**，分布：
+当前 **183 passed**，分布：
 
 | 文件 | 用例数 | 覆盖内容 |
 |---|---|---|
@@ -194,6 +208,7 @@ cd backend
 | `tests/test_auth_login.py` | 15 | 登录接口：token 隔离、枚举防护、停用账号、边界 |
 | `tests/test_auth_deps.py` | 22 | 认证依赖：凭证校验、响应一致性、权限撤销 |
 | `tests/test_auth_rbac.py` | 16 | 角色权限矩阵、401/403 区分、角色变更即时生效 |
+| `tests/test_auth_refresh.py` | 18 | refresh 换发：正向可用性、类型隔离、权限即时撤销、不 rotation |
 
 ### 已实现的接口
 
@@ -204,6 +219,7 @@ cd backend
 | POST | `/api/v1/auth/register` | 公开 |
 | POST | `/api/v1/auth/login` | 公开 |
 | GET | `/api/v1/auth/me` | 任意已登录用户 |
+| POST | `/api/v1/auth/refresh` | 公开（凭 refresh token） |
 | GET | `/api/v1/admin/users` | admin / superadmin |
 
 ### 角色模型
@@ -275,6 +291,44 @@ cd backend
 | `is_active` 检查放在密码校验**之后** | 只有知道正确密码的人才能得知「账号已停用」 |
 | `create_access_token(user.id)`，绝不传请求对象 | 曾经传了整个 `UserLogin` 对象，`str()` 把明文密码写进了 JWT payload（payload 仅 Base64 编码，任何人可解） |
 | 登录密码**不做字符集校验** | 校验应在注册时严格、登录时宽松；登录加校验会导致将来放宽注册规则后老用户无法登录 |
+
+### refresh token 的取舍（Sprint 1.8）
+
+**决策 1：刷新时**必须**查库校验 `is_active`。**
+
+JWT 是无状态的，签出去就管不着。若刷新时不查库，被停用或删除的用户只要拿着
+有效期 7 天的 refresh token，就能无限换发新的 access token —— 停用操作等于没做，
+`deps.py` 里精心设计的「权限可立即撤销」整个失效。
+
+代价：每次刷新多一次数据库查询。这是有意的交换。
+测试 `test_inactive_user_refresh_token_is_rejected` 锁定了这一行为。
+
+**决策 2：刻意不做 refresh token rotation。**
+
+「每次刷新都签发新 refresh token」听起来更安全，但在**没有服务端状态**的前提下
+它并不更安全：旧的 refresh token 无法作废，攻击者偷到旧 token 照样能用到 7 天后过期。
+
+真正的 rotation 需要记录已用过的 token，检测到重放时吊销整个家族 —— 那需要 Redis，
+是 Sprint 5 的事。所以当前版本：**同一 refresh token 在有效期内可重复使用**。
+
+这是 D2「先本地跑通，Sprint 5 再补基础设施」的又一次应用。
+测试 `test_same_refresh_token_can_be_reused` 锁定该行为，
+Sprint 5 引入黑名单后应**故意改掉**它（而不是意外失败）。
+
+**决策 3：不做 `/logout` 接口。**
+
+同理，无状态 JWT 无法主动失效。硬做一个只返回 200 却什么都不做的 `/logout`
+是**假装实现了功能**，比缺口明确更危险。正确做法：前端丢弃 token，
+Sprint 5 用 Redis 黑名单实现真正的吊销。
+
+**设计要点：`load_user_from_token` 抽成共用函数**
+
+`get_current_user`（校验 access）与 `/auth/refresh`（校验 refresh）需要**完全相同**的
+「解析 token → 取 sub → 查库 → 校验 is_active」逻辑，只是 token 类型不同。
+若复制粘贴，就会出现两处逻辑漂移 —— 项目里已经因为「错误消息差异泄露」踩过三次同类坑。
+
+因此抽成 `deps.load_user_from_token(token, db, expected_type=...)`，两条路径共用。
+`decode_token(token, expected_type)` 的第二个参数就是为类型隔离设计的。
 
 ### 已知未处理的取舍
 

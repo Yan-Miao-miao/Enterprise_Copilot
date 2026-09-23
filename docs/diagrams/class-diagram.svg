@@ -1,0 +1,555 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1820" width="2000" height="1820"
+     font-family="'Segoe UI','Microsoft YaHei',system-ui,-apple-system,sans-serif">
+  <style>
+    .cls    { fill: #ffffff; stroke: #334155; stroke-width: 1.6; }
+    .band   { fill: #eef2f7; stroke: #334155; stroke-width: 1.6; }
+    .name   { font-size: 16px; font-weight: 700; fill: #0f172a; }
+    .stereo { font-size: 11px; fill: #64748b; }
+    .attr   { font-size: 12.5px; fill: #1e293b; }
+    .meth   { font-size: 12.5px; fill: #0f172a; }
+    .note   { font-size: 11px; fill: #94a3b8; }
+    .sep    { stroke: #cbd5e1; stroke-width: 1; }
+    .dep    { stroke: #64748b; stroke-width: 1.5; fill: none; }
+    .depd   { stroke: #64748b; stroke-width: 1.5; fill: none; stroke-dasharray: 6 4; }
+    .inh    { stroke: #2563eb; stroke-width: 2; fill: none; }
+    .compo  { stroke: #7c3aed; stroke-width: 1.8; fill: none; }
+    .agg    { stroke: #0f766e; stroke-width: 1.8; fill: none; }
+    .orm    { stroke: #ea580c; stroke-width: 1.8; fill: none; }
+    .lbl    { font-size: 12px; fill: #475569; }
+    .lbl-b  { font-size: 12px; fill: #2563eb; font-weight: 600; }
+    .lbl-p  { font-size: 12px; fill: #7c3aed; font-weight: 600; }
+    .lbl-t  { font-size: 12px; fill: #0f766e; font-weight: 600; }
+    .lbl-o  { font-size: 12px; fill: #c2410c; }
+    .grpT   { font-size: 12px; font-weight: 700; fill: #94a3b8; letter-spacing: 1.4px; }
+    .title  { font-size: 26px; font-weight: 700; fill: #0f172a; }
+    .sub    { font-size: 14px; fill: #64748b; }
+    .sub2   { font-size: 13px; fill: #94a3b8; }
+    .lg     { font-size: 12.5px; fill: #334155; }
+    .future { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; stroke-dasharray: 7 5; }
+    .fname  { font-size: 14px; font-weight: 600; fill: #94a3b8; }
+    .fnote  { font-size: 11.5px; fill: #a8b4c4; }
+    .ext    { fill: #fff7ed; stroke: #fdba74; stroke-width: 1.6; }
+    .extb   { fill: #ffedd5; stroke: #fdba74; stroke-width: 1.6; }
+  </style>
+
+  <defs>
+    <marker id="m-inh" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="14" markerHeight="14" orient="auto">
+      <path d="M1,1 L13,7 L1,13 z" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+    </marker>
+    <marker id="m-compo" viewBox="0 0 18 12" refX="1" refY="6" markerWidth="18" markerHeight="12" orient="auto">
+      <path d="M1,6 L9,1 L17,6 L9,11 z" fill="#7c3aed" stroke="#7c3aed" stroke-width="1"/>
+    </marker>
+    <marker id="m-agg" viewBox="0 0 18 12" refX="1" refY="6" markerWidth="18" markerHeight="12" orient="auto">
+      <path d="M1,6 L9,1 L17,6 L9,11 z" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+    </marker>
+    <marker id="m-orm" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="14" markerHeight="14" orient="auto">
+      <path d="M1,1 L13,7 L1,13 z" fill="#ffffff" stroke="#ea580c" stroke-width="1.6"/>
+    </marker>
+  </defs>
+
+  <rect width="2000" height="1820" fill="#ffffff"/>
+
+  <!-- ================= 标题 ================= -->
+  <text class="title" x="40" y="46">Enterprise Copilot — 后端类图</text>
+  <text class="sub"   x="40" y="74">Sprint 1 结束时状态（用户系统）· 逐类核对 backend/app 源码生成</text>
+  <text class="sub2"  x="40" y="96">→ 灰线 = 依赖 / 调用　▷ 蓝色空心三角 = 继承　◆ 紫色实心菱形 = 组合　◇ 绿色空心菱形 = 聚合　橙色 = 持久化　虚线灰框 = 尚未实现</text>
+
+  <!-- ================= 图例 ================= -->
+  <g transform="translate(1400,20)">
+    <rect x="0" y="0" width="420" height="125" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text class="lg" x="16" y="24" font-weight="700" fill="#0f172a">图例</text>
+    <line x1="16" y1="44" x2="64" y2="44" class="inh" marker-end="url(#m-inh)"/>
+    <text class="lg" x="78" y="48">继承 is-a</text>
+    <line x1="16" y1="70" x2="64" y2="70" class="compo" marker-start="url(#m-compo)"/>
+    <text class="lg" x="78" y="74">组合（构造时创建）</text>
+    <line x1="16" y1="96" x2="64" y2="96" class="dep" marker-end="url(#m-inh)"/>
+    <text class="lg" x="78" y="100">依赖 / 调用 / 返回类型</text>
+    <line x1="16" y1="118" x2="64" y2="118" class="depd" marker-end="url(#m-inh)"/>
+    <text class="lg" x="78" y="122">事务性依赖（随 Session）</text>
+  </g>
+
+  <!-- =====================================================================
+       列 1 · HTTP 层
+       ===================================================================== -->
+  <text class="grpT" x="40" y="150">HTTP 层 · api/</text>
+
+  <!-- app.main : (40,170) 460x190 -->
+  <g transform="translate(40,170)">
+    <rect class="cls" x="0" y="0" width="460" height="190" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">app.main</text>
+    <text class="stereo" x="14" y="39">FastAPI 应用实例与中间件（模块级，非 class）</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="68">app : FastAPI</text>
+    <line class="sep" x1="0" y1="82" x2="460" y2="82"/>
+    <text class="meth" x="14" y="104">lifespan(app) — validate_for_startup / init_db</text>
+    <text class="meth" x="14" y="124">request_context_middleware() — request_id</text>
+    <text class="meth" x="14" y="144">register_exception_handler(app)</text>
+    <text class="meth" x="14" y="164">include_router(api_router, prefix="/api/v1")</text>
+    <text class="note" x="14" y="182">CORSMiddleware 最后添加 = 最外层</text>
+  </g>
+
+  <!-- api_router : (40,410) 460x120 -->
+  <g transform="translate(40,410)">
+    <rect class="cls" x="0" y="0" width="460" height="120" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">api_router</text>
+    <text class="stereo" x="14" y="39">app.api.v1.router · APIRouter 实例</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="68">prefix 由 main.py 统一加 /api/v1</text>
+    <line class="sep" x1="0" y1="82" x2="460" y2="82"/>
+    <text class="meth" x="14" y="104">include_router(health / auth / admin)</text>
+    <text class="note" x="14" y="120">将来加 v2 只需新建 v2/router.py</text>
+  </g>
+
+  <!-- health.router : (40,580) 460x200 -->
+  <g transform="translate(40,580)">
+    <rect class="cls" x="0" y="0" width="460" height="200" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">health.router</text>
+    <text class="stereo" x="14" y="39">APIRouter · 无 prefix，tags=["系统"]</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="meth" x="14" y="68">GET /health → HealthResponse「不碰外部依赖」</text>
+    <text class="meth" x="14" y="88">GET /ready → ReadyResponse「执行 SELECT 1」</text>
+    <line class="sep" x1="0" y1="102" x2="460" y2="102"/>
+    <text class="attr" x="14" y="124">依赖 get_db（仅 /ready 使用）</text>
+    <text class="note" x="14" y="146">刻意分成两个接口：若 /health 也查库，</text>
+    <text class="note" x="14" y="164">数据库抖动会让容器被反复重启，</text>
+    <text class="note" x="14" y="182">这是运维中的经典事故。</text>
+  </g>
+
+  <!-- auth.router : (40,830) 460x300 -->
+  <g transform="translate(40,830)">
+    <rect class="cls" x="0" y="0" width="460" height="300" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">auth.router</text>
+    <text class="stereo" x="14" y="39">APIRouter(prefix="/auth", tags=["认证"])</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="meth" x="14" y="68">POST /register → UserRead · 201</text>
+    <text class="meth" x="14" y="88">POST /login → Token · 200</text>
+    <text class="meth" x="14" y="108">GET  /me → UserRead · 200</text>
+    <line class="sep" x1="0" y1="122" x2="460" y2="122"/>
+    <text class="attr" x="14" y="144">依赖：get_db · get_current_user（仅 /me）</text>
+    <text class="note" x="14" y="166">/register、/login：new UserService(db)</text>
+    <text class="note" x="14" y="184">/login：create_access_token(user.id)</text>
+    <text class="note" x="14" y="202">⚠ 绝不传请求对象，否则明文密码进 JWT</text>
+    <text class="attr" x="14" y="228" fill="#b45309">⚠ 无 /refresh：refresh_token 已下发但无人消费</text>
+    <text class="attr" x="14" y="248" fill="#b45309">⚠ 无 /logout：无状态 JWT 无法主动失效</text>
+    <text class="note" x="14" y="272">字符集校验只在注册做，登录刻意宽松（见 UserLogin）</text>
+  </g>
+
+  <!-- app.api.deps : (40,1180) 460x270 -->
+  <g transform="translate(40,1180)">
+    <rect class="cls" x="0" y="0" width="460" height="270" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">app.api.deps</text>
+    <text class="stereo" x="14" y="39">FastAPI 依赖项（模块级函数）</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="66">bearer_scheme = HTTPBearer(auto_error=False)</text>
+    <line class="sep" x1="0" y1="80" x2="460" y2="80"/>
+    <text class="meth" x="14" y="102">async get_current_user() → User</text>
+    <text class="meth" x="14" y="122">require_role(*roles) → _checker</text>
+    <text class="meth" x="14" y="142">_unauthorized(reason) → HTTPException</text>
+    <line class="sep" x1="0" y1="156" x2="460" y2="156"/>
+    <text class="note" x="14" y="178">401 响应逐字节一致（防用户名枚举）：</text>
+    <text class="note" x="14" y="196">状态码、响应体、响应头全部相同。</text>
+    <text class="note" x="14" y="214">真实失败原因只写服务端日志。</text>
+    <text class="note" x="14" y="232">每次请求都查库校验 is_active，</text>
+    <text class="note" x="14" y="250">换取「停用用户后旧 token 立即失效」。</text>
+  </g>
+
+  <!-- =====================================================================
+       列 2 · 业务层 / 数据访问层 / 异常体系
+       ===================================================================== -->
+  <text class="grpT" x="620" y="150">业务层 · services/</text>
+
+  <!-- UserService : (620,170) 460x250 -->
+  <g transform="translate(620,170)">
+    <rect class="cls" x="0" y="0" width="460" height="250" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">UserService</text>
+    <text class="stereo" x="14" y="39">app.services.user_service</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="68">repo : UserRepository　«构造时自建»</text>
+    <text class="attr" x="14" y="88">db : AsyncSession</text>
+    <line class="sep" x1="0" y1="100" x2="460" y2="100"/>
+    <text class="meth" x="14" y="122">__init__(db: AsyncSession)</text>
+    <text class="meth" x="14" y="142">async register(data: UserCreate) → User</text>
+    <text class="meth" x="14" y="162">async authenticate(data: UserLogin) → User</text>
+    <line class="sep" x1="0" y1="176" x2="460" y2="176"/>
+    <text class="note" x="14" y="198">register：用户名 / 邮箱查重 → hash_password</text>
+    <text class="note" x="14" y="216">　　　　　→ repo.create（未封装事务边界）</text>
+    <text class="note" x="14" y="234">authenticate：查用户 → verify_password → is_active</text>
+  </g>
+
+  <text class="grpT" x="620" y="470">数据访问层 · repositories/</text>
+
+  <!-- UserRepository : (620,490) 460x250 -->
+  <g transform="translate(620,490)">
+    <rect class="cls" x="0" y="0" width="460" height="250" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">UserRepository</text>
+    <text class="stereo" x="14" y="39">app.repositories.user_repository</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="68">db : AsyncSession</text>
+    <line class="sep" x1="0" y1="80" x2="460" y2="80"/>
+    <text class="meth" x="14" y="102">__init__(db: AsyncSession)</text>
+    <text class="meth" x="14" y="122">async get_by_username(u) → User | None</text>
+    <text class="meth" x="14" y="142">async get_by_email(e) → User | None</text>
+    <text class="meth" x="14" y="162">async get_by_id(id) → User | None</text>
+    <text class="meth" x="14" y="182">async create(**fields) → User</text>
+    <text class="meth" x="14" y="202">async list_all() → list[User]</text>
+    <line class="sep" x1="0" y1="216" x2="460" y2="216"/>
+    <text class="note" x="14" y="238">create 内捕获 IntegrityError → 转 UserAlreadyExistsError</text>
+  </g>
+
+  <!-- admin.router : (620,770) 460x190 -->
+  <g transform="translate(620,770)">
+    <rect class="cls" x="0" y="0" width="460" height="190" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">admin.router</text>
+    <text class="stereo" x="14" y="39">APIRouter(prefix="/admin", tags=["管理"])</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="meth" x="14" y="68">GET /users → list[UserRead]</text>
+    <line class="sep" x1="0" y1="82" x2="460" y2="82"/>
+    <text class="attr" x="14" y="104">dependencies=[Depends(require_role(</text>
+    <text class="attr" x="14" y="124">　　　　　　"admin", "superadmin"))]</text>
+    <line class="sep" x1="0" y1="138" x2="460" y2="138"/>
+    <text class="note" x="14" y="160">越过 service，直接使用 UserRepository。</text>
+    <text class="note" x="14" y="178">角色从数据库实时读取（JWT 内不含角色）。</text>
+  </g>
+
+  <text class="grpT" x="620" y="1000">异常体系 · core/exceptions.py</text>
+
+  <!-- AppError : (620,1015) 460x125 -->
+  <g transform="translate(620,1015)">
+    <rect class="cls" x="0" y="0" width="460" height="125" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">AppError(Exception)</text>
+    <text class="stereo" x="14" y="39">core.exceptions · 业务异常基类</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="68">+ message : str  «默认 处理失败»</text>
+    <text class="attr" x="14" y="88">+ code : str  «默认 APP_ERROR»</text>
+    <text class="note" x="14" y="112">被全局处理器统一映射为 HTTP 响应</text>
+  </g>
+
+  <g transform="translate(620,1185)">
+    <rect class="cls" x="0" y="0" width="460" height="80" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="42" rx="6"/>
+    <rect class="band" x="0" y="28" width="460" height="14"/>
+    <text class="name"   x="14" y="20">UserAlreadyExistsError</text>
+    <text class="stereo" x="14" y="36">code = USER_ALREADY_EXISTS → HTTP 409</text>
+    <line class="sep" x1="0" y1="42" x2="460" y2="42"/>
+    <text class="note" x="14" y="64">用户名或邮箱已存在（service 查重 / repo 唯一约束）</text>
+  </g>
+  <g transform="translate(620,1295)">
+    <rect class="cls" x="0" y="0" width="460" height="80" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="42" rx="6"/>
+    <rect class="band" x="0" y="28" width="460" height="14"/>
+    <text class="name"   x="14" y="20">InvalidCredentialsError</text>
+    <text class="stereo" x="14" y="36">code = INVALID_CREDENTIALS → HTTP 401</text>
+    <line class="sep" x1="0" y1="42" x2="460" y2="42"/>
+    <text class="note" x="14" y="64">用户不存在 / 密码错误 / 账号停用 三者共用</text>
+  </g>
+  <path class="inh" d="M 700,1185 L 700,1140" marker-end="url(#m-inh)"/>
+  <path class="inh" d="M 1080,1335 L 1101,1335 L 1101,1080 L 1080,1080" marker-end="url(#m-inh)"/>
+
+  <!-- error_handlers : (620,1415) 460x180 -->
+  <g transform="translate(620,1415)">
+    <rect class="cls" x="0" y="0" width="460" height="180" rx="6"/>
+    <rect class="band" x="0" y="0" width="460" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="460" height="16"/>
+    <text class="name"   x="14" y="22">app.core.error_handlers</text>
+    <text class="stereo" x="14" y="39">全局异常处理器（模块级）</text>
+    <line class="sep" x1="0" y1="46" x2="460" y2="46"/>
+    <text class="attr" x="14" y="68">EXCEPTION_STATUS_MAP : dict[type, int]</text>
+    <line class="sep" x1="0" y1="80" x2="460" y2="80"/>
+    <text class="meth" x="14" y="102">async app_error_handler(request, exc)</text>
+    <text class="meth" x="14" y="122">register_exception_handler(app)</text>
+    <line class="sep" x1="0" y1="136" x2="460" y2="136"/>
+    <text class="note" x="14" y="158">未登记的子类回退 400；接口层无需 try/except。</text>
+  </g>
+  <path class="dep" d="M 620,1500 L 602,1500 L 602,1100 L 620,1100" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="508" y="1400">捕获 AppError 及子类</text>
+
+  <!-- =====================================================================
+       列 3 · 数据与契约
+       ===================================================================== -->
+  <text class="grpT" x="1120" y="150">数据与契约 · models/ · schemas/</text>
+
+  <!-- User : (1120,170) 300x250 -->
+  <g transform="translate(1120,170)">
+    <rect class="cls" x="0" y="0" width="300" height="250" rx="6"/>
+    <rect class="band" x="0" y="0" width="300" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="300" height="16"/>
+    <text class="name"   x="14" y="22">User</text>
+    <text class="stereo" x="14" y="39">models.user · Base · users 表</text>
+    <line class="sep" x1="0" y1="46" x2="300" y2="46"/>
+    <text class="attr" x="14" y="66">+ id : int  «PK»</text>
+    <text class="attr" x="14" y="84">+ username : str  «unique, idx»</text>
+    <text class="attr" x="14" y="102">+ password_hash : str</text>
+    <text class="attr" x="14" y="120">+ email : str|None  «unique, idx»</text>
+    <text class="attr" x="14" y="138">+ full_name : str|None</text>
+    <text class="attr" x="14" y="156">+ role : str = "employee"</text>
+    <text class="attr" x="14" y="174">+ is_active : bool = True</text>
+    <text class="attr" x="14" y="192">+ created_at : datetime</text>
+    <text class="attr" x="14" y="210">+ updated_at : datetime</text>
+    <text class="note" x="14" y="234">bcrypt 哈希固定 60 字符，含盐值</text>
+  </g>
+
+  <!-- UserCreate : (1480,170) 440x140 -->
+  <g transform="translate(1480,170)">
+    <rect class="cls" x="0" y="0" width="440" height="140" rx="6"/>
+    <rect class="band" x="0" y="0" width="440" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="440" height="16"/>
+    <text class="name"   x="14" y="22">UserCreate</text>
+    <text class="stereo" x="14" y="39">schemas.user · 注册请求体 · BaseModel</text>
+    <line class="sep" x1="0" y1="46" x2="440" y2="46"/>
+    <text class="attr" x="14" y="66">+ username : str  «3–50»</text>
+    <text class="attr" x="14" y="84">+ password : str  «8–64，可打印 ASCII»</text>
+    <text class="attr" x="14" y="102">+ email : str | None</text>
+    <text class="attr" x="14" y="120">+ full_name : str | None</text>
+    <text class="note" x="14" y="138">field_validator 限制 0x21–0x7E</text>
+  </g>
+
+  <!-- UserLogin : (1480,350) 440x104 -->
+  <g transform="translate(1480,350)">
+    <rect class="cls" x="0" y="0" width="440" height="104" rx="6"/>
+    <rect class="band" x="0" y="0" width="440" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="440" height="16"/>
+    <text class="name"   x="14" y="22">UserLogin</text>
+    <text class="stereo" x="14" y="39">schemas.user · 登录请求体 · BaseModel</text>
+    <line class="sep" x1="0" y1="46" x2="440" y2="46"/>
+    <text class="attr" x="14" y="66">+ username : str</text>
+    <text class="attr" x="14" y="84">+ password : str  «不做字符集校验»</text>
+  </g>
+
+  <!-- UserRead : (1480,494) 440x140 -->
+  <g transform="translate(1480,494)">
+    <rect class="cls" x="0" y="0" width="440" height="140" rx="6"/>
+    <rect class="band" x="0" y="0" width="440" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="440" height="16"/>
+    <text class="name"   x="14" y="22">UserRead</text>
+    <text class="stereo" x="14" y="39">schemas.user · 响应体 · BaseModel</text>
+    <line class="sep" x1="0" y1="46" x2="440" y2="46"/>
+    <text class="attr" x="14" y="66">+ id, username, email, full_name</text>
+    <text class="attr" x="14" y="84">+ role, is_active, created_at</text>
+    <text class="attr" x="14" y="102" fill="#b91c1c">⚠ 绝不含 password_hash</text>
+    <text class="note" x="14" y="124">from_attributes=True 才能读 ORM 对象</text>
+  </g>
+
+  <!-- Token : (1480,674) 440x104 -->
+  <g transform="translate(1480,674)">
+    <rect class="cls" x="0" y="0" width="440" height="104" rx="6"/>
+    <rect class="band" x="0" y="0" width="440" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="440" height="16"/>
+    <text class="name"   x="14" y="22">Token</text>
+    <text class="stereo" x="14" y="39">schemas.token · 登录响应体 · BaseModel</text>
+    <line class="sep" x1="0" y1="46" x2="440" y2="46"/>
+    <text class="attr" x="14" y="66">+ access_token / refresh_token : str</text>
+    <text class="attr" x="14" y="84">+ token_type = "bearer" · expires_in : int</text>
+  </g>
+
+  <!-- HealthResponse / ReadyResponse : (1480,818) 440x130 -->
+  <g transform="translate(1480,818)">
+    <rect class="cls" x="0" y="0" width="440" height="130" rx="6"/>
+    <rect class="band" x="0" y="0" width="440" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="440" height="16"/>
+    <text class="name"   x="14" y="22">HealthResponse / ReadyResponse</text>
+    <text class="stereo" x="14" y="39">schemas.health · 探针响应体 · BaseModel</text>
+    <line class="sep" x1="0" y1="46" x2="440" y2="46"/>
+    <text class="attr" x="14" y="66">HealthResponse: status, app_name, env, version</text>
+    <text class="attr" x="14" y="84">ReadyResponse : status, checks: dict[str, str]</text>
+    <text class="note" x="14" y="106">Sprint 2 起 checks 会增加 qdrant 等依赖项</text>
+  </g>
+
+  <!-- =====================================================================
+       列 3/4 下段 · 基础设施
+       ===================================================================== -->
+  <text class="grpT" x="1120" y="1000">基础设施 · core/</text>
+
+  <!-- app.core.db : (1120,1015) 380x200 -->
+  <g transform="translate(1120,1015)">
+    <rect class="cls" x="0" y="0" width="380" height="200" rx="6"/>
+    <rect class="band" x="0" y="0" width="380" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="380" height="16"/>
+    <text class="name"   x="14" y="22">app.core.db</text>
+    <text class="stereo" x="14" y="39">Base · 引擎 / 会话工厂 / 依赖</text>
+    <line class="sep" x1="0" y1="46" x2="380" y2="46"/>
+    <text class="attr" x="14" y="66">engine : AsyncEngine  «进程内唯一»</text>
+    <text class="attr" x="14" y="86">AsyncSessionLocal : async_sessionmaker</text>
+    <line class="sep" x1="0" y1="98" x2="380" y2="98"/>
+    <text class="meth" x="14" y="120">async get_db() → AsyncSession</text>
+    <text class="meth" x="14" y="140">async init_db()  «create_all 建表»</text>
+    <text class="meth" x="14" y="160">async close_db()  «engine.dispose»</text>
+    <text class="note" x="14" y="182">一个请求一个 Session；异常时 rollback</text>
+  </g>
+
+  <!-- SQLite/MySQL : (1120,1275) 380x100 -->
+  <g transform="translate(1120,1275)">
+    <rect class="ext" x="0" y="0" width="380" height="100" rx="6"/>
+    <rect class="extb" x="0" y="0" width="380" height="46" rx="6"/>
+    <rect class="extb" x="0" y="30" width="380" height="16"/>
+    <text class="name"   x="14" y="22">SQLite / MySQL</text>
+    <text class="stereo" x="14" y="39">aiosqlite（本地）· aiomysql（Sprint 5）</text>
+    <line class="sep" x1="0" y1="46" x2="380" y2="46"/>
+    <text class="attr" x="14" y="68">backend/data/app.db · users 表</text>
+    <text class="note" x="14" y="90">DATABASE_URL 决定后端，业务代码无感</text>
+  </g>
+  <line x1="1310" y1="1215" x2="1310" y2="1275" class="orm" marker-end="url(#m-orm)"/>
+  <text class="lbl-o" x="1320" y="1250">SQLAlchemy 异步 ORM</text>
+
+  <!-- app.core.logging : (1120,1435) 380x180 -->
+  <g transform="translate(1120,1435)">
+    <rect class="cls" x="0" y="0" width="380" height="180" rx="6"/>
+    <rect class="band" x="0" y="0" width="380" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="380" height="16"/>
+    <text class="name"   x="14" y="22">app.core.logging</text>
+    <text class="stereo" x="14" y="39">structlog 配置与上下文绑定</text>
+    <line class="sep" x1="0" y1="46" x2="380" y2="46"/>
+    <text class="meth" x="14" y="66">setup_logging()  «console / json»</text>
+    <text class="meth" x="14" y="84">get_logger(name) → BoundLogger</text>
+    <text class="meth" x="14" y="102">bind_request_id(request_id)</text>
+    <text class="meth" x="14" y="120">clear_request_context()</text>
+    <line class="sep" x1="0" y1="134" x2="380" y2="134"/>
+    <text class="note" x="14" y="156">全项目统一日志入口，禁止裸 print</text>
+  </g>
+
+  <!-- app.core.security : (1560,1015) 360x200 -->
+  <g transform="translate(1560,1015)">
+    <rect class="cls" x="0" y="0" width="360" height="200" rx="6"/>
+    <rect class="band" x="0" y="0" width="360" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="360" height="16"/>
+    <text class="name"   x="14" y="22">app.core.security</text>
+    <text class="stereo" x="14" y="39">bcrypt 哈希 + JWT（模块级函数）</text>
+    <line class="sep" x1="0" y1="46" x2="360" y2="46"/>
+    <text class="meth" x="14" y="66">hash_password(pwd) → str</text>
+    <text class="meth" x="14" y="84">verify_password(pwd, h) → bool</text>
+    <text class="meth" x="14" y="102">needs_rehash(h) → bool</text>
+    <text class="meth" x="14" y="120">create_access_token(sub) → str</text>
+    <text class="meth" x="14" y="138">create_refresh_token(sub) → str</text>
+    <text class="meth" x="14" y="156">decode_token(t, expect) → dict | None</text>
+    <text class="note" x="14" y="178">BCRYPT_ROUNDS=12 · 上限 72 字节</text>
+  </g>
+
+  <!-- app.core.config : (1560,1275) 360x180 -->
+  <g transform="translate(1560,1275)">
+    <rect class="cls" x="0" y="0" width="360" height="180" rx="6"/>
+    <rect class="band" x="0" y="0" width="360" height="46" rx="6"/>
+    <rect class="band" x="0" y="30" width="360" height="16"/>
+    <text class="name"   x="14" y="22">Settings → settings</text>
+    <text class="stereo" x="14" y="39">core.config · pydantic-settings 单例</text>
+    <line class="sep" x1="0" y1="46" x2="360" y2="46"/>
+    <text class="attr" x="14" y="66">APP_* · DATABASE_* · JWT_*</text>
+    <text class="attr" x="14" y="84">LLM_* · EMBEDDING_* · RERANK_*</text>
+    <text class="attr" x="14" y="102">QDRANT_* · CELERY_* · UPLOAD_*</text>
+    <line class="sep" x1="0" y1="114" x2="360" y2="114"/>
+    <text class="meth" x="14" y="134">is_development / is_sqlite  «property»</text>
+    <text class="meth" x="14" y="152">validate_for_startup()  «fail fast»</text>
+    <text class="note" x="14" y="172">resolved_database_url 相对 → 绝对</text>
+  </g>
+
+  <!-- =====================================================================
+       底部 · 预留
+       ===================================================================== -->
+  <text class="grpT" x="40" y="1680">Sprint 2–6 预留（目录已建，内容为空）</text>
+
+  <g transform="translate(40,1700)">
+    <rect class="future" x="0" y="0" width="460" height="90" rx="6"/>
+    <text class="fname" x="16" y="28">app.rag</text>
+    <text class="fnote" x="16" y="50">Sprint 2–3：解析 → Chunk → Embedding</text>
+    <text class="fnote" x="16" y="70">→ Qdrant → Hybrid Search → Reranker</text>
+  </g>
+  <g transform="translate(620,1700)">
+    <rect class="future" x="0" y="0" width="460" height="90" rx="6"/>
+    <text class="fname" x="16" y="28">app.agent　·　app.tasks</text>
+    <text class="fnote" x="16" y="50">Sprint 4：LangGraph Agent、Tool Calling</text>
+    <text class="fnote" x="16" y="70">Sprint 5：BackgroundTasks → Celery</text>
+  </g>
+  <g transform="translate(1120,1700)">
+    <rect class="future" x="0" y="0" width="800" height="90" rx="6"/>
+    <text class="fname" x="16" y="28">外部依赖（Sprint 2 起陆续接入）</text>
+    <text class="fnote" x="16" y="50">DeepSeek（对话）· 硅基流动（Embedding / Rerank）· Qdrant（向量库）</text>
+    <text class="fnote" x="16" y="70">Redis（缓存）· RabbitMQ + Celery（异步任务）—— 均已在 Settings 中预留配置项</text>
+  </g>
+
+  <!-- =====================================================================
+       关联线
+       ===================================================================== -->
+
+  <!-- main → api_router（聚合） -->
+  <line x1="200" y1="360" x2="200" y2="410" class="agg" marker-start="url(#m-agg)"/>
+  <text class="lbl-t" x="210" y="392">1 持有</text>
+
+  <!-- api_router → health -->
+  <line x1="120" y1="530" x2="120" y2="580" class="dep" marker-end="url(#m-inh)"/>
+
+  <!-- api_router → auth -->
+  <path class="dep" d="M 500,500 L 506,500 L 506,900 L 500,900" marker-end="url(#m-inh)"/>
+
+  <!-- api_router → admin -->
+  <path class="dep" d="M 500,470 L 522,470 L 522,865 L 620,865" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="528" y="464">include_router ×3</text>
+
+  <!-- auth → UserService -->
+  <path class="dep" d="M 500,880 L 538,880 L 538,395 L 620,395" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="544" y="874">UserService(db)</text>
+
+  <!-- auth /me → deps.get_current_user -->
+  <line x1="250" y1="1130" x2="250" y2="1180" class="depd" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="260" y="1160">Depends(get_current_user)</text>
+
+  <!-- admin → deps.require_role -->
+  <path class="depd" d="M 620,900 L 570,900 L 570,1250 L 500,1250" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="576" y="1244">Depends(require_role)</text>
+
+  <!-- deps → UserRepository.get_by_id -->
+  <path class="dep" d="M 500,1300 L 586,1300 L 586,720 L 620,720" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="592" y="1170">get_by_id(sub) → User</text>
+
+  <!-- UserService → UserRepository（组合） -->
+  <line x1="700" y1="420" x2="700" y2="490" class="compo" marker-start="url(#m-compo)"/>
+  <text class="lbl-p" x="710" y="458">1 · self.repo = UserRepository(db)</text>
+
+  <!-- admin → UserRepository -->
+  <line x1="760" y1="770" x2="760" y2="740" class="dep" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="770" y="758">list_all()</text>
+
+  <!-- UserService → UserCreate / UserLogin -->
+  <path class="dep" d="M 900,170 L 900,166 L 1460,166 L 1460,200 L 1480,200" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="1100" y="164">入参 data: UserCreate / UserLogin</text>
+
+  <!-- UserRepository → User -->
+  <path class="dep" d="M 700,490 L 700,450 L 1450,450 L 1450,300 L 1420,300" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="720" y="444">select / add / refresh → User 实体</text>
+
+  <!-- get_db：api 层 → core.db -->
+  <path class="dep" d="M 500,1080 L 513,1080 L 513,1006 L 1180,1006 L 1180,1015" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="900" y="978">Depends(get_db) · 每个请求独立 Session</text>
+
+  <!-- UserService → core.security -->
+  <path class="dep" d="M 1080,410 L 1088,410 L 1088,990 L 1545,990 L 1545,1100 L 1560,1100" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="1100" y="984">hash_password / verify_password</text>
+
+  <!-- main → core.db（lifespan） -->
+  <path class="depd" d="M 500,320 L 554,320 L 554,975 L 1450,975 L 1450,1015" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="620" y="970">lifespan：init_db() / validate_for_startup()</text>
+
+  <!-- auth → core.security（签发 token） -->
+  <path class="dep" d="M 40,1125 L 18,1125 L 18,1668 L 1530,1668 L 1530,1180 L 1560,1180" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="700" y="1658">create_access_token / create_refresh_token</text>
+
+  <!-- deps → core.security（decode_token） -->
+  <path class="dep" d="M 40,1250 L 32,1250 L 32,1640 L 1515,1640 L 1515,1100 L 1560,1100" marker-end="url(#m-inh)"/>
+  <text class="lbl" x="700" y="1634">decode_token(token, "access")</text>
+
+</svg>

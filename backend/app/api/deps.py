@@ -37,6 +37,37 @@ def _unauthorized(reason: str) -> HTTPException:
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+async def load_user_from_token(
+    token: str,
+    db: AsyncSession,
+    expected_type: str = "access",
+) -> User:
+    """从 token 解析出用户对象。
+
+    失败时统一返回 401，且带 WWW-Authenticate 头（HTTP 规范要求）。
+    """
+    payload = decode_token(token, expected_type)
+    if payload is None:
+        raise _unauthorized(f"invalid_{expected_type}_token")
+
+    sub = payload.get("sub")
+    if sub is None:
+        raise _unauthorized("missing_sub_claim")
+
+    try:
+        user_id = int(sub)
+    except (TypeError, ValueError):
+        raise _unauthorized("invalid_sub_claim") from None
+
+    user = await UserRepository(db).get_by_id(user_id)
+
+    if user is None:
+        raise _unauthorized("user_not_found")
+
+    if not user.is_active:
+        raise _unauthorized("user_inactive")
+
+    return user
 
 async def get_current_user(
     credential: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
@@ -57,34 +88,7 @@ async def get_current_user(
 
     token = credential.credentials
     # 必须校验 "access"：否则 refresh token 也能直接访问业务接口
-    payload = decode_token(token, "access")
-    if payload is None:
-        # 涵盖：格式非法、签名不匹配、已过期、是 refresh token
-        raise _unauthorized("invalid_or_expired_token")
-
-    sub = payload.get("sub")
-    if sub is None:
-        raise _unauthorized("missing_sub_claim")
-
-    try:
-        user_id = int(sub)
-    except (TypeError, ValueError):
-        # sub 被人为改成非数字（签名校验通常会先拦下，这里是防御性兜底）
-        raise _unauthorized("invalid_sub_claim") from None
-
-    user = await UserRepository(db).get_by_id(user_id)
-
-    if user is None:
-        # 场景：token 未过期，但用户已被删除
-        raise _unauthorized("user_not_found")
-
-    if not user.is_active:
-        # 场景：token 签发后用户被停用。
-        # JWT 是无状态的，签出去就管不着，所以每次请求都要重新查库校验。
-        # 这牺牲了「无状态」的性能优势，换来「权限可立即撤销」。
-        raise _unauthorized("user_inactive")
-
-    return user
+    return await load_user_from_token(token, db, expected_type="access")
 
 def require_role(*allowed_roles: str):
     async def _checker(current_user: User = Depends(get_current_user)) -> User:

@@ -42,3 +42,11 @@ Desktop.ini
 
 # ===== 文档临时产物 =====
 docs/extracted/*.tmp
+
+# ===== 架构图 =====
+# 注意：这里**故意不忽略** docs/diagrams/*.svg。
+# SVG 是纯文本，git diff 可读、review 友好，而且能被 Markdown 直接引用
+# （![类图](diagrams/class-diagram.svg)），所以当作源码一样纳入版本管理。
+# 只有从 SVG 导出的二进制位图才需要忽略。
+docs/diagrams/*.png
+docs/diagrams/*.jpg
