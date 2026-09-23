@@ -28,6 +28,7 @@
 | 图 | 位置 | 说明 |
 |---|---|---|
 | 后端类图（Sprint 1） | `docs/diagrams/class-diagram.svg` | 逐类核对 `backend/app` 源码生成，含继承 / 组合 / 依赖关系与分层边界 |
+| Sprint 2 设计文档 | `docs/sprint2_design.md` | 知识库系统施工图：状态机、数据模型、接口边界、11 步实现指南 |
 
 **为什么用 SVG 而不是 PNG**：SVG 是纯文本，`git diff` 可读、code review 能看出改了什么；
 Markdown 里可以直接内嵌引用，浏览器打开无损缩放。因此它**像源码一样纳入版本管理**
