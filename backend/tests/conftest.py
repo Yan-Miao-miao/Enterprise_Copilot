@@ -17,7 +17,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.core.db import Base, get_db  # noqa: E402
+from app.core.db import Base, enable_sqlite_foreign_keys, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -45,6 +45,10 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    # 必须和应用的引擎一样开启外键约束，否则测试环境与生产行为不一致：
+    # MySQL 默认强制外键，SQLite 默认不强制 —— 不统一就会出现
+    # 「测试全绿，换 MySQL 后突然报错」。详见 core/db.py 的说明。
+    enable_sqlite_foreign_keys(engine)
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

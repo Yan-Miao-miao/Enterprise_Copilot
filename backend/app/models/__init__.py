@@ -9,5 +9,6 @@
 """
 
 from app.models.user import User
+from app.models.document import DocumentStatus, Document
 
-__all__ = ["User"]
+__all__ = ["User", "DocumentStatus", "Document"]

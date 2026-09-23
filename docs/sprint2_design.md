@@ -591,6 +591,40 @@ POST   /api/v1/documents/{id}/retry  # FAILED → PENDING，重新入队
 | 一次 `read()` 整个大文件 | 内存爆掉 | 分块读写（64KB） |
 | 把整个文件一次性喂给 embedding | 超 token 上限 | 必须先切分再分批 embed |
 | 忘了在 `models/__init__.py` 导出 | `create_all` 静默不建表 | 参考 `db.py` 里那段注释 |
+| **SQLite 外键默认关闭** | 脏数据悄悄积累，换 MySQL 才爆 | `enable_sqlite_foreign_keys()`，**测试引擎也要调** |
+| **`create_all` 不改已有表** | 改了模型，库里还是旧结构 | 开发期删库重建；正式迁移靠 Sprint 5 的 Alembic |
+
+### 已解决：Step 2.2 实际踩到并修复的两个坑
+
+**① SQLite 外键约束默认是关闭的。**
+
+`PRAGMA foreign_keys=OFF` 时，模型里的 `ForeignKey` 只是一句文档说明 ——
+插入 `uploaded_by=999999`（根本不存在的用户）**不会报错**。
+
+这个坑最阴的地方在于：**MySQL 默认强制外键**。如果只在应用引擎开启、
+测试引擎没开，就会出现「测试全绿，Sprint 5 换 MySQL 后突然大面积报错」，
+而且那时面对的是积累了几个月脏数据，清理成本极高。
+
+修复：`core/db.py` 新增 `enable_sqlite_foreign_keys(engine)`，
+用 `event.listens_for(engine.sync_engine, "connect")` 在每个连接上执行 PRAGMA。
+**应用引擎和测试引擎都必须调用。**
+
+这也解释了为什么 `test_user_model.py` 里那份重复的引擎 fixture 被改成
+复用 `conftest` 的共享 fixture —— **两份重复的配置代码，就是漏配的根源**。
+
+**② `create_all` 不会修改已存在的表。**
+
+模型里把 `updated_at` 拼成 `uodated_at`、之后修正，测试全绿 ——
+但**运行中的数据库列名仍然是错的**。因为 `create_all` 只创建不存在的表，
+看到 `documents` 已存在就跳过了。
+
+这正是 `db.py` 里早就写下的提醒：「一旦线上有数据就不能再靠它改 schema」。
+本次因为 `documents` 表为空，用 `ALTER TABLE ... RENAME COLUMN` 就地修正；
+将来有数据后必须走 Alembic（Sprint 5）。
+
+**这两个坑都由测试锁定**，经变异测试验证：
+把 `updated_at` 拼错 → 3 例失败；`__repr__` 改回硬编码 → 2 例失败；
+去掉测试引擎的外键开启 → 2 例失败。
 
 ---
 

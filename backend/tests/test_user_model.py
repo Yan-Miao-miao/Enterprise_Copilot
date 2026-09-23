@@ -7,36 +7,27 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import Base
 from app.models.user import User
 
 VALID_HASH = "$2b$12$" + "x" * 53  # 长度 60，模拟真实 bcrypt 哈希
 
 
 @pytest_asyncio.fixture
-async def session() -> AsyncGenerator[AsyncSession, None]:
-    """独立的内存数据库会话。"""
-    engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+async def session(db_session: AsyncSession) -> AsyncSession:
+    """本文件沿用 session 这个名字，实际复用 conftest 里的共享 fixture。
 
-    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    async with factory() as s:
-        yield s
-    await engine.dispose()
+    为什么不在这里自建引擎：两份重复的引擎创建代码 = 两份配置。
+    实际上就因此漏掉过 `PRAGMA foreign_keys=ON`，导致测试环境与
+    MySQL 生产环境的外键行为不一致。统一走 conftest，改一处全局生效。
+    """
+    return db_session
 
 
 async def test_defaults_are_applied(session: AsyncSession) -> None:

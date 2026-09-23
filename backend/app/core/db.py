@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -38,6 +39,38 @@ class Base(DeclarativeBase):
     """
 
 
+def enable_sqlite_foreign_keys(target_engine: AsyncEngine) -> None:
+    """为 SQLite 引擎的每个连接开启外键约束。
+
+    ⚠️ 为什么必须显式开启
+    SQLite 默认 `PRAGMA foreign_keys=OFF`。这意味着 CREATE TABLE 里的
+    `FOREIGN KEY` 只是一句**文档说明，不产生任何约束** ——
+    插入 `uploaded_by=999999`（根本不存在的用户）不会报错。
+
+    后果非常隐蔽：你以为数据有完整性保障，实际上早就脏了，
+    而且脏数据是**悄悄**积累的，等发现时已经很难清理。
+
+    ⚠️ 为什么必须在测试环境也开启（这一点最关键）
+    MySQL **默认强制**外键约束。如果只在应用里开、测试引擎没开，
+    就会出现「测试全绿，Sprint 5 换成 MySQL 后突然大面积报错」——
+    而且那时你面对的是已经积累了几个月的脏数据，修复成本极高。
+    所以 tests/conftest.py 里的内存引擎也必须调用本函数。
+
+    为什么用事件监听而不是 URL 参数
+    aiosqlite 不支持通过 URL query 传 PRAGMA，只能在每个连接建立后执行。
+
+    为什么监听 sync_engine
+    SQLAlchemy 的事件系统是同步的，AsyncEngine 底层包着一个同步引擎，
+    事件要挂在那一层上。
+    """
+
+    @event.listens_for(target_engine.sync_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection: object, connection_record: object) -> None:
+        cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+
 def _build_engine() -> AsyncEngine:
     """创建异步引擎。
 
@@ -47,12 +80,15 @@ def _build_engine() -> AsyncEngine:
     """
     if settings.is_sqlite:
         # SQLite 的连接参数通过 URL query 传递（aiosqlite 驱动）
-        return create_async_engine(
+        sqlite_engine = create_async_engine(
             settings.resolved_database_url,
             echo=settings.DATABASE_ECHO,
             # SQLite 默认禁止跨线程使用连接，FastAPI 的协程调度会触发这个限制
             connect_args={"check_same_thread": False},
         )
+        # 不开启的话，模型里的 ForeignKey 等于没写（见上面的说明）
+        enable_sqlite_foreign_keys(sqlite_engine)
+        return sqlite_engine
 
     return create_async_engine(
         settings.resolved_database_url,
@@ -120,7 +156,7 @@ async def init_db() -> None:
     # 放在顶部会导致循环导入（models.user 需要从本模块导入 Base）。
     #
     # 📌 每新增一个模型，都要在这里补上导入。
-    from app.models import user  # noqa: F401
+    from app.models import user, document  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
