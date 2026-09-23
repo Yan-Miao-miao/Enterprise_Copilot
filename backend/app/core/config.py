@@ -135,10 +135,33 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = "redis://127.0.0.1:6379/0"
 
     # =======================================================================
-    # 文件上传
+    # 文件上传与文档处理（Sprint 2 使用）
     # =======================================================================
     UPLOAD_DIR: str = "./data/uploads"
     MAX_UPLOAD_SIZE_MB: int = 50
+
+    # 允许上传的扩展名（小写、含点）。在 .env 中多个值用逗号分隔。
+    #
+    # 为什么用白名单而不是黑名单：黑名单永远列不全。除了 .exe / .php，
+    # 还有 .phtml / .jsp / .svg / .html 一堆能触发脚本执行的扩展名，
+    # 以及 `report.pdf.exe` 这种双扩展名绕过。白名单是唯一可靠的做法。
+    ALLOWED_EXTENSIONS: list[str] = Field(
+        default_factory=lambda: [".pdf", ".docx", ".txt", ".md"]
+    )
+
+    # --- 文本切分（RAG 的前置步骤）---
+    # 单个 chunk 的目标字符数。中文按字符计（中文没有空格可分词）。
+    # 500 字符远未触及 bge-m3 的 8192 token 上限，留足余量。
+    CHUNK_SIZE: int = 500
+
+    # 相邻 chunk 的重叠字符数。
+    # 为什么必须重叠：一个句子被从中间切断时，两半的语义都不完整。
+    # 重叠保证跨边界的信息至少在一个 chunk 里是完整的。
+    #
+    # ⚠️ 必须严格小于 CHUNK_SIZE。否则切分算法每步只能前进
+    #    (CHUNK_SIZE - CHUNK_OVERLAP) <= 0 个字符，会陷入死循环。
+    #    启动自检会拦截这个配置错误。
+    CHUNK_OVERLAP: int = 50
 
     # =======================================================================
     # 日志
@@ -149,10 +172,10 @@ class Settings(BaseSettings):
     # =======================================================================
     # 校验器
     # =======================================================================
-    @field_validator("CORS_ORIGINS", mode="before")
+    @field_validator("CORS_ORIGINS", "ALLOWED_EXTENSIONS", mode="before")
     @classmethod
-    def _parse_cors_origins(cls, v: object) -> object:
-        """把逗号分隔的字符串转成列表。
+    def _parse_csv_lists(cls, v: object) -> object:
+        """把逗号分隔的字符串转成列表（多个 list 字段共用）。
 
         为什么必须手写？因为环境变量只能是字符串。
         .env 里写的是 `CORS_ORIGINS=http://a.com,http://b.com`，
@@ -167,6 +190,28 @@ class Settings(BaseSettings):
                 return []
             return [item.strip() for item in v.split(",") if item.strip()]
         return v
+
+    @field_validator("ALLOWED_EXTENSIONS", mode="after")
+    @classmethod
+    def _normalize_extensions(cls, v: list[str]) -> list[str]:
+        """把扩展名统一成小写、带前导点的形式。
+
+        为什么需要：.env 里手写时极易写成 `PDF` 或 `pdf`，
+        而上传校验是拿 `Path(filename).suffix.lower()` 去比对的。
+        不做归一化的话，配置看起来生效了、实际永远匹配不上 ——
+        这种「配置静默失效」是最难排查的一类问题。
+
+        顺便去掉空项，避免 `.pdf,,.txt` 产生空字符串。
+        """
+        normalized: list[str] = []
+        for ext in v:
+            ext = ext.strip().lower()
+            if not ext:
+                continue
+            if not ext.startswith("."):
+                ext = f".{ext}"
+            normalized.append(ext)
+        return normalized
 
     # =======================================================================
     # 派生属性
@@ -233,6 +278,25 @@ class Settings(BaseSettings):
         """
         problems: list[str] = []
 
+        # --- 与环境无关的纯逻辑约束（任何环境都必须成立）---
+        # 放在这里而不是 field_validator：它是「两个字段之间」的关系，
+        # 单字段校验器看不到彼此。且这类错误一旦漏过，表现是切分死循环，
+        # 比启动报错难排查得多。
+        if self.CHUNK_SIZE <= 0:
+            problems.append(f"CHUNK_SIZE 必须为正数，当前为 {self.CHUNK_SIZE}")
+
+        if self.CHUNK_OVERLAP < 0:
+            problems.append(f"CHUNK_OVERLAP 不能为负数，当前为 {self.CHUNK_OVERLAP}")
+
+        if self.CHUNK_OVERLAP >= self.CHUNK_SIZE:
+            problems.append(
+                f"CHUNK_OVERLAP({self.CHUNK_OVERLAP}) 必须小于 "
+                f"CHUNK_SIZE({self.CHUNK_SIZE})，"
+                f"否则切分每步只能前进 "
+                f"{self.CHUNK_SIZE - self.CHUNK_OVERLAP} 个字符，会陷入死循环"
+            )
+
+        # --- 环境相关的约束 ---
         if self.JWT_SECRET_KEY in ("", "CHANGE_ME"):
             problems.append("JWT_SECRET_KEY 未配置，请在 backend/.env 中设置")
 

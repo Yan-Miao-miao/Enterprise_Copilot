@@ -60,6 +60,78 @@ def test_cors_origins_empty_string_gives_empty_list() -> None:
     assert Settings(CORS_ORIGINS="  ,  ").CORS_ORIGINS == []  # type: ignore[arg-type]
 
 
+# ---------------------------------------------------------------------------
+# 文档处理相关配置（Sprint 2）
+# ---------------------------------------------------------------------------
+def test_allowed_extensions_comma_separated_is_parsed() -> None:
+    """复用与 CORS_ORIGINS 相同的逗号分隔解析逻辑。"""
+    s = Settings(ALLOWED_EXTENSIONS=".pdf,.txt")  # type: ignore[arg-type]
+
+    assert s.ALLOWED_EXTENSIONS == [".pdf", ".txt"]
+
+
+def test_allowed_extensions_are_normalized() -> None:
+    """大小写、缺前导点、空项都要被归一化。
+
+    不归一化的话，配置看起来生效、实际永远匹配不上 ——
+    上传校验是拿 Path(filename).suffix.lower() 去比对的，
+    这种「配置静默失效」最难排查。
+    """
+    s = Settings(ALLOWED_EXTENSIONS="PDF, .Txt ,,md")  # type: ignore[arg-type]
+
+    assert s.ALLOWED_EXTENSIONS == [".pdf", ".txt", ".md"]
+
+
+def test_allowed_extensions_default_is_a_fresh_list() -> None:
+    """默认值必须每次新建，不能所有实例共享同一个 list 对象。"""
+    a = Settings().ALLOWED_EXTENSIONS
+    b = Settings().ALLOWED_EXTENSIONS
+
+    assert a == [".pdf", ".docx", ".txt", ".md"]
+    assert a is not b
+
+
+def test_chunk_params_defaults() -> None:
+    s = Settings()
+
+    assert s.CHUNK_SIZE == 500
+    assert s.CHUNK_OVERLAP == 50
+    # 默认值必须满足 overlap < size，否则开箱即坏
+    assert s.CHUNK_OVERLAP < s.CHUNK_SIZE
+
+
+@pytest.mark.parametrize(
+    ("size", "overlap"),
+    [
+        (500, 500),  # 相等 -> 每步前进 0 字符 -> 死循环
+        (500, 600),  # 重叠比 chunk 本身还大 -> 每步前进负数
+        (0, 0),  # size 为 0
+        (500, -1),  # 负重叠
+    ],
+)
+def test_validate_for_startup_rejects_bad_chunk_params(size: int, overlap: int) -> None:
+    """切分参数非法时必须在启动就报错。
+
+    这些值不会让程序立刻崩溃，而是让切分陷入死循环 ——
+    比启动失败难排查得多，所以必须在启动时拦下。
+    """
+    s = Settings(
+        JWT_SECRET_KEY="a-real-key",  # 排除 JWT 那条，聚焦切分参数
+        CHUNK_SIZE=size,
+        CHUNK_OVERLAP=overlap,
+    )
+
+    with pytest.raises(RuntimeError, match="CHUNK_"):
+        s.validate_for_startup()
+
+
+def test_validate_for_startup_accepts_valid_chunk_params() -> None:
+    """合法参数不应误报。"""
+    s = Settings(JWT_SECRET_KEY="a-real-key", CHUNK_SIZE=500, CHUNK_OVERLAP=50)
+
+    s.validate_for_startup()
+
+
 def test_invalid_env_value_is_rejected() -> None:
     """非法枚举值应直接报错，而不是静默接受。"""
     with pytest.raises(ValidationError):

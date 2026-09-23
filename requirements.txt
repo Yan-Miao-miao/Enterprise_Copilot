@@ -25,6 +25,16 @@ structlog==24.4.0
 httpx==0.28.1
 openai==1.59.6
 
+# --- 文档处理与向量库（Sprint 2 用）---
+# 向量库客户端。本地嵌入式模式（QDRANT_MODE=local）不需要 Docker，
+# Sprint 5 换容器时只改配置，不动业务代码。
+qdrant-client==1.19.1
+# PDF 解析。选 pypdf 而非 PyMuPDF：纯 Python、无二进制依赖，部署简单；
+# 代价是对复杂版式（多栏、表格）的抽取质量一般。
+pypdf==6.19.0
+# DOCX 解析
+python-docx==1.2.0
+
 # --- 测试 ---
 pytest==8.3.4
 pytest-asyncio==0.25.0
