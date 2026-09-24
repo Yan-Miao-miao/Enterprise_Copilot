@@ -12,3 +12,29 @@ class UserAlreadyExistsError(AppError):
 class InvalidCredentialsError(AppError):
     def __init__(self, message = "用户名或密码错误"):
         super().__init__(message, code="INVALID_CREDENTIALS")
+
+class UnsupportedFileTypeError(AppError):
+    def __init__(self, message: str = "不支持文件类型"):
+        super().__init__(message, code="UNSUPPORTED_FILE_TYPE")
+
+class FileTooLargeError(AppError):
+    def __init__(self, message: str = "文件超过大小限制"):
+        super().__init__(message, code="FILE_TOO_LARGE")
+
+
+class InvalidFileError(AppError):
+    """上传的文件本身不合法（空文件名、空内容、含非法字符等）。
+
+    为什么不复用 InvalidCredentialsError：那个映射到 HTTP 401。
+    文件格式问题与「身份未验证」毫无关系 —— 返回 401 会让前端
+    以为登录态失效，进而去刷新 token 甚至把用户登出。
+    本异常映射到 400（客户端输入错误）。
+    """
+
+    def __init__(self, message: str = "文件不合法"):
+        super().__init__(message, code="INVALID_FILE")
+
+
+class DocumentNotFoundError(AppError):
+    def __init__(self, message: str = "文档不存在"):
+        super().__init__(message, code="DOCUMENT_NOT_FOUND")

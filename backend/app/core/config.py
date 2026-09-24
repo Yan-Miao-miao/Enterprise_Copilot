@@ -267,6 +267,13 @@ class Settings(BaseSettings):
         path.parent.mkdir(parents=True, exist_ok=True)
         return f"{prefix}{path.as_posix()}"
 
+    @property
+    def resolved_upload_dir(self) -> Path:
+        path = Path(self.UPLOAD_DIR)
+        if not path.is_absolute():
+            path = (BACKEND_DIR / path).resolve()
+        return path
+
     def validate_for_startup(self) -> None:
         """启动时的配置自检。
 
