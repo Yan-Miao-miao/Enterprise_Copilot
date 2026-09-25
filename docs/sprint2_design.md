@@ -359,9 +359,12 @@ class DocumentRepository:
     async def delete(self, document_id: int) -> None
 ```
 
-**`TODO(你)`**：`update_status` 要同时更新 `updated_at`。
-注意 `create` 里捕获 `IntegrityError`（checksum 唯一约束冲突）并转成业务异常 —— 参考
-`UserRepository.create` 的写法。
+**`TODO(你)`**：见下面「2.4 的关键决策」。
+
+> ⚠️ **更正（原先这里写错了）**：本文档最初写「`update_status` 要同时更新 `updated_at`」，
+> 这是错的。`updated_at` 列上已经声明了 `onupdate=`，SQLAlchemy 在**任何** UPDATE
+> 语句里都会自动带上它 —— ORM 属性赋值和 Core `update()` 语句都验证过。
+> 手动再设一次是多余的。正确做法是**写个测试验证它自动生效**，而不是手写。
 
 ---
 

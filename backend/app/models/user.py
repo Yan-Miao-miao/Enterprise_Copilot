@@ -1,6 +1,6 @@
-from sqlalchemy import String, Boolean, DateTime, Integer
+from sqlalchemy import String, Boolean, Integer
 from sqlalchemy.orm import Mapped, mapped_column
-from app.core.db import Base
+from app.core.db import AwareDateTime, Base
 from datetime import datetime, timezone
 
 
@@ -15,6 +15,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(100), nullable=True, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable = False)
     role: Mapped[str] = mapped_column(String(20), default="employee", nullable = False)
-    # 带时区的当前时间
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    # 带时区的当前时间。
+    # 用 AwareDateTime 而不是 DateTime(timezone=True)：后者在 SQLite / MySQL
+    # 上读回来会丢掉时区（变成 naive），详见 core/db.py 里的说明。
+    created_at: Mapped[datetime] = mapped_column(AwareDateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(AwareDateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

@@ -38,3 +38,7 @@ class InvalidFileError(AppError):
 class DocumentNotFoundError(AppError):
     def __init__(self, message: str = "文档不存在"):
         super().__init__(message, code="DOCUMENT_NOT_FOUND")
+
+class DuplicateDocumentError(AppError):
+    def __init__(self, message = "文档已存在"):
+        super().__init__(message, code="DUPLICATE_DOCUMENT")

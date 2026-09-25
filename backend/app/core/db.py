@@ -13,8 +13,9 @@ SQLAlchemy 的 Session 内部维护身份映射（identity map）和事务状态
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from datetime import datetime, timezone
 
-from sqlalchemy import event
+from sqlalchemy import DateTime, event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.types import TypeDecorator
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -37,6 +39,63 @@ class Base(DeclarativeBase):
             __tablename__ = "users"
             ...
     """
+
+
+class AwareDateTime(TypeDecorator[datetime]):
+    """带时区的 datetime：读出来时自动补回 UTC。
+
+    ⚠️ 为什么必须用它，而不是直接用 DateTime(timezone=True)
+        SQLite 没有原生 datetime 类型，SQLAlchemy 会把值存成**不带偏移量**
+        的字符串；MySQL 的 DATETIME 同样不保存时区。
+        结果是：写进去是 aware，**读出来却变成 naive** —— 时区信息在
+        第一次读库时就丢了，而且不报任何错。
+
+    实测（Sprint 2 发现）：
+        数据库里存的字符串   : 2026-09-25 15:37:25.243142   ← 无时区
+        commit 前（Python 端）: 2026-09-25 15:37:25.243144+00:00  tzinfo=UTC
+        读回来之后            : 2026-09-25 15:37:25.243144       tzinfo=None
+
+    两个具体后果：
+        1. API 返回 "2026-09-25T15:37:37.480783" —— 值其实是 UTC，
+           但 JSON 里没有 Z 也没有 +00:00，前端 new Date(...) 会按
+           **本地时间**解析，中国时区直接差 8 小时。
+        2. naive 与 aware 无法比较，会抛
+           TypeError: can't compare offset-naive and offset-aware datetimes
+
+    为什么用 TypeDecorator 而不是换列类型：
+        它的 impl 仍是 DateTime(timezone=True)，生成的 DDL 与原来**完全相同**
+        （SQLite 与 MySQL 都是 DATETIME），所以**不需要数据迁移** ——
+        改动纯粹在 Python 侧。
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: datetime | None, dialect: object
+    ) -> datetime | None:
+        """写入数据库前校验：必须是带时区的时间。
+
+        为什么要报错而不是静默当 UTC 处理：
+            传进来 naive datetime 意味着「不知道这是哪个时区的时间」。
+            静默假定 UTC 会把一个明确的错误变成一条悄悄存错的数据 ——
+            以后排查时完全看不出问题出在哪。直接报错，让写代码的人
+            当场改成 datetime.now(timezone.utc)。
+        """
+        if value is not None and value.tzinfo is None:
+            raise ValueError(
+                "写入数据库的 datetime 必须带时区："
+                "请用 datetime.now(timezone.utc)，不要用 datetime.now()"
+            )
+        return value
+
+    def process_result_value(
+        self, value: datetime | None, dialect: object
+    ) -> datetime | None:
+        """从数据库读出后，把丢失的 UTC 时区补回去。"""
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 def enable_sqlite_foreign_keys(target_engine: AsyncEngine) -> None:

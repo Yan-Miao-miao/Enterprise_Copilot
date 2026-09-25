@@ -377,3 +377,70 @@ core/          配置、日志、数据库、安全、异常定义
 经查证：**两个密钥均未进入 Git 历史**（遍历全部 git 对象搜索确认无匹配），
 `backend/.env` 已被 `.gitignore` 正确排除。事后已轮换 DeepSeek 密钥并规范文件用途。
 
+---
+
+## 附：Sprint 2 进度
+
+| 子步骤 | 内容 | 状态 |
+|---|---|---|
+| 2.1 | 依赖与配置（qdrant-client / pypdf / python-docx、切分参数、扩展名白名单） | ✅ 完成 |
+| 2.2 | Document 模型与状态枚举 | ✅ 完成 |
+| 2.3 | 文件存储工具（校验、路径生成、校验和） | ✅ 完成 |
+| 2.4 | DocumentRepository | ✅ 完成 |
+| 2.5 | 上传接口 | ⬜ 未开始 |
+| 2.6–2.11 | 解析 / 切分 / Embedding / 向量库 / 后台任务 / 查询删除 | ⬜ 未开始 |
+
+### 时间戳的时区约定（跨 Sprint 1 / 2，已修复）
+
+**问题**：SQLite 没有原生 datetime 类型，SQLAlchemy 会把值存成**不带偏移量**
+的字符串；MySQL 的 `DATETIME` **同样不保存时区**。所以直接用
+`DateTime(timezone=True)` 时，写进去是 aware、**读出来变成 naive**：
+
+```
+数据库里存的字符串     : 2026-09-25 15:37:25.243142        ← 无时区
+commit 前（Python 端） : 2026-09-25 15:37:25.243144+00:00  tzinfo=UTC
+读回来之后             : 2026-09-25 15:37:25.243144        tzinfo=None
+```
+
+**两个后果**（都不报错，静默出错）：
+1. API 返回 `"2026-09-25T15:37:37.480783"` —— 值是 UTC 但没有标记，
+   前端 `new Date(...)` 按本地时间解析，中国时区**差 8 小时**
+2. naive 与 aware 无法比较，抛
+   `TypeError: can't compare offset-naive and offset-aware datetimes`
+
+**影响范围**：Sprint 1 的 `/auth/me`、`/admin/users` 当时已在返回这种时间。
+
+**为什么测试没抓到**：原来的 `test_updated_at_changes_but_created_at_does_not`
+比较的两个值**都来自同一条读库路径**，两边都是 naive，比较自然成功。
+测试覆盖不到「库里的值 vs Python 新生成的值」这种混合比较。
+
+**修复**：`core/db.py` 新增 `AwareDateTime`（`TypeDecorator`），
+读取时把丢失的 UTC 补回来；同时校验写入侧，拒绝 naive datetime。
+`User` 与 `Document` 的时间列都改用它。
+
+修复后 `/auth/me` 返回 `"2026-09-25T16:10:43.145905Z"`（带 `Z` 标记）。
+
+**⚠️ 不需要数据迁移**：`AwareDateTime` 的 `impl` 仍是 `DateTime(timezone=True)`，
+生成的 DDL 与原写法**完全相同**（SQLite / MySQL 都是 `DATETIME`）——
+改动纯粹在 Python 侧。
+
+**为什么不让 naive 静默当成 UTC**：naive 意味着「不知道是哪个时区的时间」。
+静默假定 UTC 会把一个明确的错误变成一条悄悄存错的数据，以后完全查不出来。
+直接报错，写代码的人当场就会改成 `datetime.now(timezone.utc)`。
+
+**遗留提醒**：时区信息**只存在于 Python 侧**。任何绕过 ORM 直接读库的地方
+（原生 SQL、BI 工具、数据导出）拿到的都是 UTC 裸值，需要自行按 UTC 解释。
+
+### 测试进度（Sprint 2 进行中）
+
+当前 **311 passed**。Sprint 2 新增：
+
+| 文件 | 用例数 | 覆盖内容 |
+|---|---|---|
+| `tests/test_document_model.py` | 20 | 默认值、状态枚举、唯一约束、外键强制生效、repr |
+| `tests/test_storage.py` | 62 | 路径穿越、扩展名白名单、大小边界、分块校验和 |
+| `tests/test_document_repository.py` | 24 | 分页边界、状态更新语义、删除隔离、去重冲突 |
+| `tests/test_aware_datetime.py` | 13 | 时区往返、naive 拒绝、序列化标记、onupdate |
+
+关键测试均经**变异测试**验证有效（故意改坏代码，确认测试会失败）。
+

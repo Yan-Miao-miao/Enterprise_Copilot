@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from app.core.exceptions import AppError, InvalidCredentialsError, UserAlreadyExistsError, UnsupportedFileTypeError, FileTooLargeError, DocumentNotFoundError, InvalidFileError
+from app.core.exceptions import AppError, InvalidCredentialsError, UserAlreadyExistsError, UnsupportedFileTypeError, FileTooLargeError, DocumentNotFoundError, InvalidFileError, DuplicateDocumentError
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -13,6 +13,7 @@ EXCEPTION_STATUS_MAP: dict[type[AppError], int] = {
   FileTooLargeError: status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
   DocumentNotFoundError: status.HTTP_404_NOT_FOUND,
   InvalidFileError: status.HTTP_400_BAD_REQUEST,
+  DuplicateDocumentError: status.HTTP_409_CONFLICT,
 }
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
