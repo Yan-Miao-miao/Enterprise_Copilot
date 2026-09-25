@@ -34,6 +34,11 @@ qdrant-client==1.19.1
 pypdf==6.19.0
 # DOCX 解析
 python-docx==1.2.0
+# ⚠️ 文件上传（File / UploadFile / Form）必需。
+# FastAPI 不在核心依赖里带它，缺了会在**注册路由时**直接抛：
+#   RuntimeError: Form data requires "python-multipart" to be installed.
+# 这个报错发生在 import 阶段，不是运行时 —— 很容易被当成 import 顺序问题排查。
+python-multipart==0.0.32
 
 # --- 测试 ---
 pytest==8.3.4

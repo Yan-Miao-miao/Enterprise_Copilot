@@ -205,22 +205,51 @@ backend/data/uploads/
 
 ⚠️ **这里有个必踩的坑，我先说清楚：**
 
-**`BackgroundTasks` 里绝对不能复用请求作用域的 `db` session！**
+**`BackgroundTasks` 里绝对不要复用请求作用域的 `db` session。**
 
 ```python
-# ❌ 错误：请求一结束 session 就关了，后台任务里必然炸
+# ❌ 错误：后台任务拿到的是请求的 session
 @router.post("/documents")
 async def upload(db: AsyncSession = Depends(get_db), background: BackgroundTasks = ...):
-    background.add_task(process, db, doc.id)   # db 会被关闭！
+    background.add_task(process, db, doc.id)
 
-# ✅ 正确：后台任务里自己开一个新 session
+# ✅ 正确：只传 document_id，任务自己开 session
 async def process_document(document_id: int) -> None:
     async with AsyncSessionLocal() as db:      # 自己的 session
         ...
 ```
 
-`get_db` 的 `finally` 里会 `session.close()`，而 `BackgroundTasks` 在响应发出**之后**才执行。
-这个 bug 的表现是「接口返回 201 但文档永远停在 PENDING」，日志里能看到 session 已关闭的错误。
+> **⚠️ 更正（原先这里写「必然炸」，实测发现不是）**
+>
+> 实测执行顺序（FastAPI 0.115.6）：
+> ```
+> 1. get_db 创建 session
+> 2. 端点返回响应
+> 3. get_db 的 finally 执行 —— session 已经 close()
+> 4. 后台任务才开始
+> ```
+>
+> 也就是说 session **确实在后台任务之前就被关了**。但复用它在简单场景下
+> **能跑通** —— 因为 `Session.close()` 不是「销毁」，只是释放连接，
+> 之后再用会重新取一条连接。`session.is_active` 也仍然是 `True`。
+>
+> **真正的失败模式比崩溃更隐蔽**，实测结果：
+>
+> | 场景 | 结果 |
+> |---|---|
+> | 简单 SELECT | 能跑通 |
+> | 写入 + 显式 commit | 能跑通 |
+> | **写入但忘记 commit** | **事务悬空 → 其他请求 `database is locked`** |
+> | 连接回收 | SQLAlchemy 警告：连接未归还连接池，被 GC 强制丢弃 |
+> | 任务中途抛异常 | `get_db` 的 rollback 兜底**已经过去**，没有任何回滚 |
+>
+> 也就是说：它不会立刻报错，而是**悄悄锁住数据库、泄漏连接**。
+> 这比直接崩溃危险得多。
+>
+> **还有一条决定性理由**：Sprint 5 换成 Celery 后，任务在**独立进程**里跑，
+> 根本不存在「请求 session」这个东西。现在就把 `process_document(document_id)`
+> 写成自包含的形式，Sprint 5 只需换调用方 —— 这正是 D2「接口抽象」的收益。
+> 若现在图省事传 `db` 进去，Sprint 5 必须重写。
 
 **另一个取舍**：`BackgroundTasks` 在进程内，**进程重启则任务丢失**，
 文档会永远卡在 `PARSING`。本地开发可接受，Sprint 5 换 Celery 后解决。
@@ -259,9 +288,15 @@ async def process_document(document_id: int) -> None:
 qdrant-client==1.19.1     # 向量库
 pypdf==6.19.0             # PDF 解析
 python-docx==1.2.0        # DOCX 解析
+python-multipart==0.0.32  # 文件上传必需（见 Step 2.5）
 ```
 
 > 版本号已用 `pip download` 确认可用（2026-09 时点的最新版）。
+>
+> ⚠️ `python-multipart` 最初漏了。FastAPI 不在核心依赖里带它，
+> 缺了会在**注册路由时**（import 阶段）直接抛
+> `RuntimeError: Form data requires "python-multipart" to be installed.`
+> 不是运行时错误，很容易被误判成 import 顺序问题。
 
 **`app/core/config.py` 需要补的配置**（`QDRANT_*` / `EMBEDDING_*` / `UPLOAD_DIR` 已存在）：
 
