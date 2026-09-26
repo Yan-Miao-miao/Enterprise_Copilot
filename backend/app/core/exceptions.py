@@ -42,3 +42,7 @@ class DocumentNotFoundError(AppError):
 class DuplicateDocumentError(AppError):
     def __init__(self, message = "文档已存在"):
         super().__init__(message, code="DUPLICATE_DOCUMENT")
+
+class DocumentParseError(AppError):
+    def __init__(self, message = "文件解析失败"):
+        super().__init__(message, code="DOCUMENT_PARSE_ERROR")
