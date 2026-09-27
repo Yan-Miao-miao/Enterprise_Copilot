@@ -46,3 +46,9 @@ class DuplicateDocumentError(AppError):
 class DocumentParseError(AppError):
     def __init__(self, message = "文件解析失败"):
         super().__init__(message, code="DOCUMENT_PARSE_ERROR")
+
+class EmbeddingError(AppError):
+    """文本向量化失败：网络、鉴权、额度、维度不符等。"""
+
+    def __init__(self, message: str = "文本向量化失败"):
+        super().__init__(message, code="EMBEDDING_ERROR")
