@@ -74,7 +74,7 @@ class DocumentRepository:
         return documents
 
     async def update_status(
-            self, document_id: int, status: str, *, error_message: str | None = None
+            self, document_id: int, status: str, *, error_message: str | None = None, chunk_count: int | None = None,
     ) -> bool:
         """更新文档处理状态，返回是否更新成功（即文档是否存在）。
 
@@ -94,10 +94,13 @@ class DocumentRepository:
             该列上已声明 onupdate，SQLAlchemy 在任何 UPDATE 语句里都会
             自动带上它（ORM 属性赋值和 Core update 都验证过）。
         """
+        values: dict = {"status": status, "error_message": error_message}
+        if chunk_count is not None:
+            values["chunk_count"] = chunk_count
         stmt = (
             update(Document)
             .where(Document.id == document_id)
-            .values(status=status, error_message=error_message)
+            .values(**values)
         )
         result = await self.db.execute(stmt)
         await self.db.commit()

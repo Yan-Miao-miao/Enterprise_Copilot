@@ -89,3 +89,15 @@ def compute_checksum(path: Path) -> str:
             sha256.update(chunk)
 
     return sha256.hexdigest()
+
+def resolve_stored_path(rel_path: str) -> Path:
+    root = UPLOAD_ROOT.resolve()
+
+    candidate = (root / rel_path).resolve()
+
+    if not candidate.is_relative_to(root):
+        raise ValueError(
+            f"stored_path 越界: {rel_path!r} 解析后为 {candidate}, "
+            f"不在上传根目录 {root} 之内"
+        )
+    return candidate
