@@ -542,13 +542,60 @@ class QdrantVectorStore:
 
 **`TODO(你)`**：
 - `ensure_collection` 要**幂等**（已存在就跳过），用 `Cosine` 距离
-- `upsert` 的 point id 建议用 `f"{document_id}_{chunk_index}"` 的确定性 id，
-  这样重复处理同一文档是**覆盖**而不是产生重复点
+- `upsert` 使用确定性的 point id，这样重复处理同一文档是**覆盖**而不是产生重复点
 - `delete_by_document` 用 payload filter（`document_id == x`）
 
-⚠️ **Qdrant 本地模式的坑**：`QdrantClient(path=...)` 嵌入式模式**同一路径不能被打开两次**。
-如果你在应用启动时创建一个全局 client，测试里又创建一个，会报锁冲突。
-建议：全局单例 + 测试用 `:memory:`（`QdrantClient(":memory:")`）。
+> ⚠️ **更正（本文档原先建议 `f"{document_id}_{chunk_index}"`，实测不可用）**
+>
+> Qdrant **本地嵌入式模式对 point id 有硬性要求：必须是合法 UUID 或整数**。
+> 实测结果：
+>
+> | id 形式 | 结果 |
+> |---|---|
+> | `"1_0"`（下划线拼接） | ❌ `ValueError: Point id 1_0 is not a valid UUID` |
+> | `"1"`（纯数字字符串） | ❌ 同上 —— 字符串必须是 UUID，纯数字串也不行 |
+> | `1`（整数） | ✅ |
+> | uuid4 / uuid5 字符串 | ✅ |
+>
+> 所以确定性 id 只能用两种方案：
+>
+> **方案 A（推荐）：uuid5**
+> ```python
+> from uuid import NAMESPACE_URL, uuid5
+> point_id = str(uuid5(NAMESPACE_URL, f"doc:{document_id}:chunk:{chunk_index}"))
+> ```
+> 确定性（同输入永远同 id，所以是覆盖）、天然合法 UUID、**不会碰撞**。
+>
+> **方案 B：派生整数**
+> ```python
+> point_id = document_id * 1_000_000 + chunk_index
+> ```
+> 更简单，但要求 `chunk_index < 1_000_000` —— 单个文档的 chunk 数必须小于这个数，
+> 否则会和下一个文档的 id 撞车并**静默覆盖别人的向量**。
+> 50MB 文档 / 500 字符 ≈ 10 万 chunk，目前安全，但这是隐含假设。
+>
+> 结论用 A：少一个隐含约束。
+
+⚠️ **Qdrant 本地模式还有两个坑（均实测确认）**：
+
+1. **同一路径同时只能被一个 client 访问**：
+   ```
+   RuntimeError: Storage folder ... is already accessed by another instance
+   of Qdrant client. If you require concurrent access, use Qdrant server instead.
+   ```
+   应用里用全局单例；**测试必须用 `:memory:`**（实测可用），否则测试之间会互相撞锁。
+
+2. **`create_collection` 不幂等**：
+   ```
+   第二次调用 -> ValueError: Collection t already exists
+   ```
+   必须先 `collection_exists()` 判断。
+
+**补充实测（对实现有用）**：
+- `AsyncQdrantClient` **支持**本地模式（`path=`）与 `:memory:`，全流程（建表/写入/检索/过滤删除）均通过 —— 所以接口可以放心用 `async def`
+- 整数 id 覆盖语义确认：同 id 二次 upsert 后 `count` 仍为 1，payload 被更新
+- **维度不对时 Qdrant 自己会报错**：`Vector dimension error: expected dim: 8, got 12`
+  （好消息，但 embedder 层的校验仍要保留 —— 那里报错更早、信息更清楚）
 
 ---
 

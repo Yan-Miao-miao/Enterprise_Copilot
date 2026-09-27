@@ -8,6 +8,7 @@ class Chunk:
     document_id: int
     index: int
     text: str
+    
 
 def split_text(text: str, *, size: int, overlap: int) -> list[str]:
     '''把text切成若干块，返回纯文本列表'''

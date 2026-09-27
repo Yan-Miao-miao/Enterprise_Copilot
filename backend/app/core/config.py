@@ -274,6 +274,23 @@ class Settings(BaseSettings):
             path = (BACKEND_DIR / path).resolve()
         return path
 
+    @property
+    def resolved_qdrant_path(self) -> Path:
+        """把 QDRANT_PATH 解析成基于 backend/ 的绝对路径。
+
+        为什么需要：和 resolved_database_url / resolved_upload_dir 同一个理由 ——
+        QDRANT_PATH 在 .env 里写的是相对路径 "./data/qdrant"，直接用的话，
+        往哪写取决于「你在哪个目录启动服务」：从项目根目录跑和从 backend/
+        跑会生成两份完全独立的向量库，而且检索起来「时灵时不灵」，
+        极难排查。统一以 backend/ 为基准。
+
+        Sprint 5 换成 Qdrant 容器时走 QDRANT_URL，这个属性就不再被使用。
+        """
+        path = Path(self.QDRANT_PATH)
+        if not path.is_absolute():
+            path = (BACKEND_DIR / path).resolve()
+        return path
+
     def validate_for_startup(self) -> None:
         """启动时的配置自检。
 

@@ -52,3 +52,13 @@ class EmbeddingError(AppError):
 
     def __init__(self, message: str = "文本向量化失败"):
         super().__init__(message, code="EMBEDDING_ERROR")
+
+class VectorStoreError(AppError):
+    """向量库操作失败：连接、建表、写入、检索等。
+
+    code 必须独立于基类的 APP_ERROR —— 否则在日志和响应里
+    与「未分类的通用错误」完全无法区分，排查时看不出是向量库出的问题。
+    """
+
+    def __init__(self, message: str = "向量库操作失败"):
+        super().__init__(message, code="VECTOR_STORE_ERROR")
