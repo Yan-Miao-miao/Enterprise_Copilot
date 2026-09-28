@@ -4,6 +4,7 @@ import hashlib
 from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
+import os
 
 from app.core.config import settings
 from app.core.exceptions import FileTooLargeError, InvalidFileError, UnsupportedFileTypeError
@@ -101,3 +102,14 @@ def resolve_stored_path(rel_path: str) -> Path:
             f"不在上传根目录 {root} 之内"
         )
     return candidate
+
+def delete_stored_file(rel_path: str) -> bool:
+    abs_path = resolve_stored_path(rel_path)
+
+    try:
+        os.remove(abs_path)
+        return True
+    except FileNotFoundError:
+        return False
+    except IsADirectoryError:
+        raise

@@ -62,3 +62,9 @@ class VectorStoreError(AppError):
 
     def __init__(self, message: str = "向量库操作失败"):
         super().__init__(message, code="VECTOR_STORE_ERROR")
+
+class DocumentStateError(AppError):
+    """文档当前状态不允许该操作（如对非 FAILED 的文档执行重试）。"""
+
+    def __init__(self, message: str = "文档当前状态不允许该操作"):
+        super().__init__(message, code="DOCUMENT_STATE_ERROR")

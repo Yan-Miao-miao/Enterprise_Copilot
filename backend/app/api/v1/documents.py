@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Response, UploadFile, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
@@ -14,6 +14,8 @@ from app.models.user import User
 from app.rag.pipeline import process_document
 from app.repositories.document_repository import DocumentRepository
 from app.schemas.document import DocumentRead
+from app.core.exceptions import DocumentNotFoundError
+from app.services.document_service import DocumentService
 
 router = APIRouter(prefix="/documents", tags=["知识库"])
 
@@ -57,4 +59,48 @@ async def upload_document(
 
     background_tasks.add_task(process_document, doc.id)
 
+    return DocumentRead.model_validate(doc)
+
+@router.get("", response_model=list[DocumentRead], summary="文档列表")
+async def list_documents(
+    limit: int = Query(20, ge=1,le=100, description="每页条数"),
+    offset: int = Query(0, ge=0, description="偏移量"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[DocumentRead]:
+    repo = DocumentRepository(db)
+    docs = await repo.list_all(limit=limit, offset=offset)
+    return [DocumentRead.model_validate(doc) for doc in docs]
+
+@router.get("/{document_id}", response_model=DocumentRead, summary="查询文档")
+async def get_document(
+    document_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentRead:
+    repo = DocumentRepository(db)
+    doc = await repo.get_by_id(document_id)
+    if doc is None:
+        raise DocumentNotFoundError()
+    return DocumentRead.model_validate(doc)
+
+@router.delete("/{document_id}", status_code=204, response_model=None, summary="删除文档")
+async def delete_document(
+    document_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await DocumentService(db).delete_document(document_id)
+
+
+@router.post("/{document_id}/retry", response_model=DocumentRead, summary="重试失败的文档")
+async def retry_document(
+    document_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DocumentRead:
+    service = DocumentService(db)
+    doc = await service.retry_document(document_id)
+    background_tasks.add_task(process_document, document_id)
     return DocumentRead.model_validate(doc)
