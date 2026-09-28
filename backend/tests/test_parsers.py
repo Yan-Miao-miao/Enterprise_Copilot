@@ -25,6 +25,7 @@ from app.rag.parsers import (
     DocxParser,
     PdfParser,
     TextParser,
+    clean_text,
     parse_document,
 )
 
@@ -436,3 +437,88 @@ def test_every_parser_raises_on_empty_content(tmp_path: Path) -> None:
         p = _write(tmp_path, name, data)
         with pytest.raises(DocumentParseError, match="."):
             parse_document(p)
+
+# ---------------------------------------------------------------------------
+# 文本清洗（真实 PDF 实测后补的）
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("\u2f00\u952e", "\u4e00\u952e"),        # 康熙部首「⼀」-> 常用「一」
+        ("\u2f45\u5f0f", "\u65b9\u5f0f"),        # 「⽅」-> 「方」
+        ("\u2f8f", "\u884c"),                    # 「⾏」-> 「行」
+        ("\u2f64\u6237", "\u7528\u6237"),        # 「⽤」-> 「用」
+    ],
+)
+def test_kangxi_radicals_are_normalized(raw: str, expected: str) -> None:
+    """康熙部首等 CJK 兼容字符要归一化成常用汉字。
+
+    这些字符**视觉上与常用汉字完全相同**，但码位不同
+    （康熙部首 U+2F00 区 vs 常用汉字 U+4E00 区）。
+    不归一化的话，用户搜「一键」匹配不到文档里的「⼀键」。
+
+    实测某份 10 页中文 PDF 里这类字符有 83 个。
+    """
+    assert clean_text(raw) == expected
+
+
+@pytest.mark.parametrize("punct", ["，", "。", "：", "；", "（", "）", "？", "！", "、", "“", "”"])
+def test_fullwidth_punctuation_is_preserved(punct: str) -> None:
+    """中文全角标点**不能**被改动。
+
+    回归防护：不能对全文做 NFKC —— 实测它会把
+        '，。：；（）？！' 变成 ',。:;()?!'
+    这是破坏性的，中文排版就该用全角标点。
+    所以只对「视觉相同、码位不同」的 CJK 兼容区逐个字符归一化。
+    """
+    assert clean_text(f"内容{punct}结尾") == f"内容{punct}结尾"
+
+
+@pytest.mark.parametrize("ch", ["\x00", "\x01", "\x07", "\x1f", "\x7f"])
+def test_control_characters_are_removed(ch: str) -> None:
+    """控制字符必须清掉。
+
+    实测 pypdf 在部分 PDF 里拿 \\x01 当空格用：一份 10 页中文 PDF 有
+    304 个、占正文 9.19%。它们会被一起向量化，污染向量。
+    """
+    assert clean_text(f"前{ch}后") == "前 后"
+
+
+def test_control_chars_become_space_not_deleted() -> None:
+    """控制字符要换成空格，不能直接删。
+
+    直接删会让相邻词粘在一起（'Claude\\x01Code' -> 'ClaudeCode'），
+    换成空格才能恢复词间分隔。
+    """
+    assert clean_text("Claude\x01Code") == "Claude Code"
+
+
+def test_newlines_are_preserved() -> None:
+    """换行必须保留 —— 它是段落边界，切分时要靠它分段。"""
+    assert "\n" in clean_text("第一段\n第二段")
+
+
+def test_tabs_and_newlines_are_not_control_stripped() -> None:
+    assert clean_text("a\tb\nc") == "a\tb\nc"
+
+
+def test_excessive_blank_lines_are_collapsed() -> None:
+    assert clean_text("a\n\n\n\n\nb") == "a\n\nb"
+
+
+def test_repeated_spaces_are_collapsed() -> None:
+    assert clean_text("a     b") == "a b"
+
+
+def test_clean_text_strips_edges() -> None:
+    assert clean_text("   abc   ") == "abc"
+
+
+def test_parse_document_applies_clean_text(tmp_path: Path) -> None:
+    """三个解析器走统一入口时都要经过清洗（行为一致）。
+
+    否则会出现「PDF 洗了、TXT 没洗」这种差异。
+    """
+    p = _write(tmp_path, "a.txt", "Claude\x01Code \u2f00\u952e".encode("utf-8"))
+
+    assert parse_document(p) == "Claude Code \u4e00\u952e"

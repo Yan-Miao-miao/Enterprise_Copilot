@@ -28,8 +28,12 @@ async def upload_document(
   current_user: User = Depends(get_current_user),
 ) -> DocumentRead:
     repo = DocumentRepository(db)
-    rel_path, abs_path = generate_stored_path(".txt")
+    # ⚠️ 顺序不能反：必须先校验拿到真实扩展名，再用它生成落盘路径。
+    # 曾经写成 generate_stored_path(".txt") —— 扩展名硬编码，validate_upload
+    # 的返回值被丢弃，于是**所有文件都被存成 .txt**：PDF/DOCX 上传后
+    # 会被 TextParser 当成纯文本解码，编码失败 -> 文档永远 failed。
     extension = validate_upload(file.filename, file.size or 0)
+    rel_path, abs_path = generate_stored_path(extension)
     sha256 = hashlib.sha256()
     try:
         with abs_path.open("wb") as f:
