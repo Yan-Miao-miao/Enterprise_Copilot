@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Protocol, Any
 from uuid import NAMESPACE_URL, uuid5
+from dataclasses import dataclass
 
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import (
@@ -24,8 +25,13 @@ class VectorStore(Protocol):
     async def ensure_collection(self) -> None: ...
     async def upsert(self, chunks: list[Chunk], vectors: list[list[float]]) -> None: ...
     async def delete_by_document(self, document_id: int) -> None: ...
-    async def search(self, vector: list[float], limit: int) -> list: ...
+    async def search(self, vector: list[float], limit: int) -> list[ScoredPayload]: ...
     async def close(self) -> None: ...
+
+@dataclass(frozen=True)
+class ScoredPayload:
+    score: float
+    payload: dict[str, Any]
 
 class QdrantVectorStore:
     def __init__(self) -> None:
@@ -114,11 +120,11 @@ class QdrantVectorStore:
     async def close(self) -> None:
         await self._client.close()
 
-    async def search(self, vector: list[float], limit: int) -> list[dict]:
+    async def search(self, vector: list[float], limit: int) -> list[ScoredPayload]:
         if not await self._client.collection_exists(self.collection_name):
             return []
         res = await self._client.query_points(self.collection_name, query=vector, limit=limit)
-        return [p.payload for p in res.points]
+        return [ScoredPayload(score=p.score, payload=p.payload or {}) for p in res.points]
 
 _store: QdrantVectorStore | None = None
 

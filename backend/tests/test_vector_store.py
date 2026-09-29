@@ -28,6 +28,7 @@ from app.core.exceptions import VectorStoreError
 from app.rag.chunker import Chunk, build_chunks
 from app.rag.vector_store import (
     QdrantVectorStore,
+    ScoredPayload,
     VectorStore,
     close_vector_store,
     get_vector_store,
@@ -184,7 +185,7 @@ async def test_upsert_updates_payload_on_overwrite(store: QdrantVectorStore) -> 
     await store.upsert(chunks, _vecs(store, len(chunks)), filename="新名.pdf")
 
     hits = await store.search(_vecs(store, 1)[0], limit=1)
-    assert hits[0]["filename"] == "新名.pdf"
+    assert hits[0].payload["filename"] == "新名.pdf"
 
 
 async def test_upsert_payload_has_all_fields(store: QdrantVectorStore) -> None:
@@ -198,10 +199,10 @@ async def test_upsert_payload_has_all_fields(store: QdrantVectorStore) -> None:
 
     assert hits
     for hit in hits:
-        assert set(hit) >= {"document_id", "chunk_index", "text", "filename"}
-        assert hit["document_id"] == 7
-        assert hit["filename"] == "手册.pdf"
-    assert {h["chunk_index"] for h in hits} == {c.index for c in chunks}
+        assert set(hit.payload) >= {"document_id", "chunk_index", "text", "filename"}
+        assert hit.payload["document_id"] == 7
+        assert hit.payload["filename"] == "手册.pdf"
+    assert {h.payload["chunk_index"] for h in hits} == {c.index for c in chunks}
 
 
 async def test_upsert_with_empty_list_is_noop(store: QdrantVectorStore) -> None:
@@ -265,7 +266,7 @@ async def test_delete_leaves_other_documents_intact(store: QdrantVectorStore) ->
 
     hits = await store.search(_vecs(store, 1, 0.3)[0], limit=10)
     assert hits
-    assert {h["document_id"] for h in hits} == {2}
+    assert {h.payload["document_id"] for h in hits} == {2}
 
 
 async def test_delete_on_missing_collection_is_safe(store: QdrantVectorStore) -> None:
@@ -302,8 +303,63 @@ async def test_search_returns_payloads(store: QdrantVectorStore) -> None:
     hits = await store.search(_vecs(store, 1)[0], limit=3)
 
     assert hits
-    assert all(isinstance(h, dict) for h in hits)
-    assert hits[0]["document_id"] == 1
+    assert all(isinstance(h, ScoredPayload) for h in hits)
+    assert hits[0].payload["document_id"] == 1
+
+
+async def test_search_returns_score(store: QdrantVectorStore) -> None:
+    """search 必须把 score 带出来。
+
+    回归防护：原先实现是 `return [p.payload for p in res.points]` ——
+    **分数被丢掉了**。后果是"检索质量"完全无法测量：调 top_k、
+    加 reranker、上 hybrid 都没有对比依据，只能靠"感觉答案对不对"。
+
+    Step 3.1 的全部意义就是造这把尺子，所以这条必须钉死。
+    """
+    await _seed(store, 1)
+
+    hits = await store.search(_vecs(store, 1)[0], limit=1)
+
+    assert isinstance(hits[0].score, float)
+
+
+async def test_search_scores_are_ordered_desc(store: QdrantVectorStore) -> None:
+    """检索结果按分数降序 —— 调用方（Retriever）直接依赖这个顺序。"""
+    await _seed(store, 1, text="x" * 3000)
+
+    hits = await store.search(_vecs(store, 1)[0], limit=5)
+
+    scores = [h.score for h in hits]
+    assert scores == sorted(scores, reverse=True)
+
+
+async def test_search_score_is_high_for_identical_vector(store: QdrantVectorStore) -> None:
+    """用与入库完全相同的向量查询，余弦相似度应接近 1.0。
+
+    （注意：这里两个文档的向量方向必须**不同**，否则余弦相似度无法区分 ——
+    余弦只看方向，同方向的向量无论长度都算完全相同。）
+    """
+    dim = store.dimension
+    v1 = [1.0] + [0.0] * (dim - 1)
+    v2 = [0.0, 1.0] + [0.0] * (dim - 2)
+
+    chunks1 = build_chunks(1, "x" * 300, size=100, overlap=10)
+    chunks2 = build_chunks(2, "y" * 300, size=100, overlap=10)
+    await store.upsert(chunks1, [v1] * len(chunks1), filename="a.txt")
+    await store.upsert(chunks2, [v2] * len(chunks2), filename="b.txt")
+
+    hits = await store.search(v1, limit=20)
+
+    doc1 = [h for h in hits if h.payload["document_id"] == 1]
+    doc2 = [h for h in hits if h.payload["document_id"] == 2]
+    assert doc1 and doc2, "两份文档的 chunk 都应该被召回"
+
+    assert all(h.score > 0.99 for h in doc1), "同向向量余弦相似度应接近 1"
+    assert all(h.score < 0.01 for h in doc2), "正交向量余弦相似度应接近 0"
+
+    # 同向的必须排在前面
+    ids = [h.payload["document_id"] for h in hits]
+    assert ids == [1] * len(doc1) + [2] * len(doc2)
 
 
 async def test_search_respects_limit(store: QdrantVectorStore) -> None:
