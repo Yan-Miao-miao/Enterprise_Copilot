@@ -16,6 +16,8 @@ from __future__ import annotations
 import pytest
 
 from app.core.config import settings
+from app.core.exceptions import RerankError
+from app.rag.reranker import RerankResult
 from app.rag.retriever import InvalidQueryError, RetrievedChunk, Retriever
 from app.rag.vector_store import ScoredPayload
 
@@ -66,10 +68,30 @@ def hit(
     return ScoredPayload(score=score, payload=payload)
 
 
-def make(hits: list[ScoredPayload] | None = None, embedder: FakeEmbedder | None = None):
+class FakeReranker:
+    """记录被传入的候选项，返回预置的重排结果。"""
+
+    def __init__(self, results: list[RerankResult] | None = None) -> None:
+        self.results = results
+        self.calls: list[tuple[str, list[str], int | None]] = []
+
+    async def rerank(self, query, documents, *, top_n=None):
+        self.calls.append((query, list(documents), top_n))
+        if self.results is not None:
+            return self.results
+        # 默认行为：把最后一个候选排到第一（制造一个明显的顺序变化）
+        return [RerankResult(index=i, score=1.0 - i * 0.1)
+                for i in range(len(documents) - 1, -1, -1)]
+
+
+def make(
+    hits: list[ScoredPayload] | None = None,
+    embedder: FakeEmbedder | None = None,
+    reranker=None,
+):
     store = FakeStore(hits)
     emb = embedder or FakeEmbedder()
-    return Retriever(store=store, embedder=emb), store, emb
+    return Retriever(store=store, embedder=emb, reranker=reranker), store, emb
 
 
 # ---------------------------------------------------------------------------
@@ -290,3 +312,157 @@ def test_retriever_uses_protocol_shape() -> None:
     assert {"embed_query", "embed_documents"} <= {
         n for n in dir(EmbeddingProvider) if not n.startswith("_")
     }
+
+
+# ---------------------------------------------------------------------------
+# 重排集成
+# ---------------------------------------------------------------------------
+def _three_hits() -> list[ScoredPayload]:
+    return [
+        hit(0.90, chunk_index=0, text="候选A"),
+        hit(0.80, chunk_index=1, text="候选B"),
+        hit(0.70, chunk_index=2, text="候选C"),
+    ]
+
+
+async def test_rerank_replaces_score() -> None:
+    """重排生效后，score 应该变成 rerank 分数。
+
+    这是重排的全部意义：向量分数区分度太差（实测无关内容也有 0.35），
+    换成 rerank 分数才有可用的判断依据。
+    """
+    rr = FakeReranker([RerankResult(index=2, score=0.99)])
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    got = await retriever.retrieve("q")
+
+    assert got[0].chunk_index == 2
+    assert got[0].score == 0.99
+
+
+async def test_rerank_preserves_vector_score() -> None:
+    """必须保留粗排的向量分数。
+
+    两个分数并排才能看出"重排把谁提上来了" —— 这是判断重排有没有用的
+    唯一依据。只留一个分数的话，重排就成了黑盒。
+    """
+    rr = FakeReranker([RerankResult(index=2, score=0.99)])
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    got = await retriever.retrieve("q")
+
+    assert got[0].score == 0.99          # rerank 分数
+    assert got[0].vector_score == 0.70   # 粗排时它排第三
+
+
+async def test_rerank_reorders_by_rerank_score() -> None:
+    rr = FakeReranker([
+        RerankResult(index=2, score=0.9),
+        RerankResult(index=0, score=0.5),
+    ])
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    got = await retriever.retrieve("q")
+
+    assert [c.chunk_index for c in got] == [2, 0]
+
+
+async def test_rerank_receives_candidate_texts() -> None:
+    rr = FakeReranker()
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    await retriever.retrieve("问题", top_k=3)
+
+    query, documents, top_n = rr.calls[0]
+    assert query == "问题"
+    assert documents == ["候选A", "候选B", "候选C"]
+    assert top_n == settings.RERANK_TOP_N
+
+
+async def test_rerank_top_n_forwarded() -> None:
+    rr = FakeReranker()
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    await retriever.retrieve("q", top_n=2)
+
+    assert rr.calls[0][2] == 2
+
+
+async def test_rerank_disabled_skips_reranker() -> None:
+    """rerank=False 时完全不碰 reranker —— 这是对比实验的开关。"""
+    rr = FakeReranker()
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    got = await retriever.retrieve("q", rerank=False)
+
+    assert rr.calls == []
+    assert [c.score for c in got] == [0.90, 0.80, 0.70]
+    assert all(c.vector_score == c.score for c in got)
+
+
+async def test_no_reranker_configured_falls_back_to_vector() -> None:
+    """没注入 reranker 时退化成纯向量检索，不报错。"""
+    retriever, _, _ = make(_three_hits(), reranker=None)
+
+    got = await retriever.retrieve("q")
+
+    assert len(got) == 3
+    assert got[0].score == 0.90
+
+
+async def test_empty_candidates_skips_reranker() -> None:
+    """候选为空时不能调 reranker。
+
+    回归防护：实测空 documents 调 rerank 接口会返回
+        HTTP 400 {"code":20015,"message":"List should have at least 1 item..."}
+    知识库为空是极常见的场景（新部署、刚清空）。
+    """
+    rr = FakeReranker()
+    retriever, _, _ = make([], reranker=rr)
+
+    got = await retriever.retrieve("q")
+
+    assert got == []
+    assert rr.calls == [], "空候选不该发 rerank 请求（会 400）"
+
+
+async def test_reranker_returning_empty_falls_back_to_candidates() -> None:
+    """上游返回 200 但结果为空时，退回粗排结果并告警，而不是返回空。
+
+    这个分支不该发生（接口有结果就一定返回），但真发生时
+    "静默返回空列表"会让用户以为知识库里没东西 —— 比退回粗排更糟。
+    """
+    rr = FakeReranker([])
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    got = await retriever.retrieve("q")
+
+    assert len(got) == len(_three_hits()), "应退回全部候选（不足 top_n 时不截断）"
+    assert got[0].score == 0.90, "应退回向量分数而非 rerank 分数"
+
+
+async def test_reranker_error_propagates() -> None:
+    """重排失败必须向上抛，不能静默降级。
+
+    理由：3.3 要靠 rerank 分数判断"有没有相关资料"。悄悄退回向量分数
+    会让那个判断失灵，而且用户完全看不出来 —— 比直接报错危险得多。
+    """
+
+    class Boom:
+        async def rerank(self, query, documents, *, top_n=None):
+            raise RerankError("上游挂了")
+
+    retriever, _, _ = make(_three_hits(), reranker=Boom())
+
+    with pytest.raises(RerankError):
+        await retriever.retrieve("q")
+
+
+async def test_vector_score_equals_score_without_rerank() -> None:
+    """没重排时两个分数相等 —— 让调用方能一致地读 vector_score。"""
+    rr = FakeReranker()
+    retriever, _, _ = make(_three_hits(), reranker=rr)
+
+    got = await retriever.retrieve("q", rerank=False)
+
+    assert all(c.vector_score == c.score for c in got)

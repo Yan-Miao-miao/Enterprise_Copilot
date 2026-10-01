@@ -25,6 +25,9 @@ from app.core.logging import (
     get_logger,
     setup_logging,
 )
+from app.rag.embedder import close_embedder
+from app.rag.reranker import close_reranker
+from app.rag.vector_store import close_vector_store
 
 # 日志必须最先初始化，否则后续模块的 import 期日志会丢失
 setup_logging()
@@ -61,6 +64,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # ---------- 关闭 ----------
     logger.info("应用正在关闭")
+    # ⚠️ 顺序：先释放业务资源，最后关数据库。
+    #    这三个单例之前定义了 close_* 却从没被调用过 ——
+    #    后果是 Qdrant 本地模式的存储目录锁不被释放（下次启动可能撞
+    #    "Storage folder ... already accessed by another instance"），
+    #    以及 httpx 连接池泄漏。
+    await close_reranker()
+    await close_embedder()
+    await close_vector_store()
     await close_db()
     logger.info("应用已关闭")
 

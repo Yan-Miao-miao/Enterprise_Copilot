@@ -68,3 +68,14 @@ class DocumentStateError(AppError):
 
     def __init__(self, message: str = "文档当前状态不允许该操作"):
         super().__init__(message, code="DOCUMENT_STATE_ERROR")
+
+class RerankError(AppError):
+    """重排序失败：网络、鉴权、额度、返回结构异常等。
+
+    与 EmbeddingError 同属「上游模型服务出问题」，所以也映射 502。
+    单独一个 code 是为了和向量化区分开 —— 两个阶段都调外部 API，
+    但排查方向完全不同（一个查 embedding 服务，一个查 rerank 服务）。
+    """
+
+    def __init__(self, message: str = "重排序失败"):
+        super().__init__(message, code="RERANK_ERROR")
