@@ -7,7 +7,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import health, auth, admin, documents, search
+from app.api.v1 import health, auth, admin, documents, search, chat
 
 api_router = APIRouter()
 
@@ -25,3 +25,5 @@ api_router.include_router(admin.router)
 api_router.include_router(documents.router)
 
 api_router.include_router(search.router)
+
+api_router.include_router(chat.router)

@@ -26,6 +26,7 @@ from app.core.logging import (
     setup_logging,
 )
 from app.rag.embedder import close_embedder
+from app.rag.llm import close_llm
 from app.rag.reranker import close_reranker
 from app.rag.vector_store import close_vector_store
 
@@ -69,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     #    后果是 Qdrant 本地模式的存储目录锁不被释放（下次启动可能撞
     #    "Storage folder ... already accessed by another instance"），
     #    以及 httpx 连接池泄漏。
+    await close_llm()
     await close_reranker()
     await close_embedder()
     await close_vector_store()

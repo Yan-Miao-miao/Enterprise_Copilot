@@ -10,5 +10,13 @@
 
 from app.models.user import User
 from app.models.document import DocumentStatus, Document
+from app.models.conversation import Conversation, Message, MessageRole
 
-__all__ = ["User", "DocumentStatus", "Document"]
+__all__ = [
+    "User",
+    "DocumentStatus",
+    "Document",
+    "Conversation",
+    "Message",
+    "MessageRole",
+]
