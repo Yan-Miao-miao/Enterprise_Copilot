@@ -91,23 +91,21 @@ class ChatService:
         )
         top_score = chunks[0].score if chunks else None
 
-        # ---------- 4. 相关性短路 ----------
-        # 分数低到"明显完全无关"时，不必花 token 调 LLM。
+        # ---------- 4. 无候选时短路 ----------
+        # ⚠️ 只在**一个候选都没有**时短路（空知识库、检索真的什么都没返回）。
         #
-        # ⚠️ 阈值取得很低（settings.RAG_MIN_RERANK_SCORE，默认 0.01），
-        #    因为实测「Windows 上怎么安装」这种**文档里确实有答案**、
-        #    但问得含糊的问题，rerank 最高分只有 0.2785。
-        #    阈值设高会把它误判成"没有资料"。
-        #    所以这里只拦"完全无关"（实测这类是 0.0000），灰区交给 LLM 判断。
+        # 曾经这里还判断"分数太低就短路"，后来实测推翻了：
+        #     用户问「文档在讲什么」（元问题，问文档本身）rerank 最高只有
+        #     0.0032，被 0.01 的阈值误拒 —— 而答案明明就在上下文里。
+        #     把同样的候选交给 LLM，它能正确作答；给"红烧肉怎么做"这种
+        #     真无关的问题，它又能正确拒答（4/4 实测）。
         #
-        # ⚠️ 注意第一个条件是 `not chunks`，不能只判分数：
-        #    知识库为空时 chunks 是空列表、top_score 是 None，
-        #    只写 `top_score < 阈值` 会因 None 比较而报错，
-        #    只写 `top_score is not None and ...` 则会**放它过去调 LLM** ——
-        #    让模型在没有任何参考资料的情况下自由发挥，正是要避免的。
+        # 所以"有没有相关资料"的判断交给 LLM 和 prompt 里的规则，
+        # 不靠一个跨 query 极不稳定的分数（实测跨度 0.0000228 ~ 0.7199）。
+        # 详见 settings.RAG_MIN_RERANK_SCORE 的注释。
         if not chunks or top_score < settings.RAG_MIN_RERANK_SCORE:
             logger.info(
-                "检索无可用资料，直接返回无法回答",
+                "检索无候选，直接返回无法回答",
                 conversation_id=conv.id,
                 top_score=top_score,
                 threshold=settings.RAG_MIN_RERANK_SCORE,
@@ -251,10 +249,12 @@ class ChatService:
             for c in chunks
         ]
 
-        # 分数太低或没有候选 -> 短路，不发流（前端收到 meta + done 即可）
+        # 没有候选 -> 短路，不发流（前端收到 meta + delta + done 即可）
+        # 注意这里**不按分数短路**，理由同 ask()：元问题的 rerank 分数
+        # 天然很低，按分数拦会误拒。详见 settings.RAG_MIN_RERANK_SCORE。
         if not chunks or top_score < settings.RAG_MIN_RERANK_SCORE:
             logger.info(
-                "检索无可用资料，流式路径直接拒绝",
+                "检索无候选，流式路径直接拒绝",
                 conversation_id=conv.id,
                 top_score=top_score,
             )

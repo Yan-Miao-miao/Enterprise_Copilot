@@ -259,28 +259,34 @@ async def test_current_question_not_duplicated_in_history(client: AsyncClient, f
 # ---------------------------------------------------------------------------
 # 防幻觉 / 拒答
 # ---------------------------------------------------------------------------
-async def test_low_score_short_circuits_without_calling_llm(
+async def test_low_score_still_calls_llm(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """检索分数低到"明显无关"时，直接返回无法回答，**不调 LLM**。
+    """分数很低时**也要**交给 LLM 判断，不能按分数短路。
 
-    省 token，而且结果是确定的（不依赖模型当天的心情）。
-    阈值取得很低（默认 0.01），只拦完全无关 —— 详见 config 里的说明。
+    ⚠️ 这条测试原来是反的（断言低分短路、不调 LLM），后来被真实数据推翻：
+        用户问「文档在讲什么」（元问题，问文档本身而不是文档里的知识点），
+        rerank 最高只有 0.0032，被 0.01 的阈值误拒 —— 而答案就在上下文里。
+        把同样的候选交给 LLM，它能正确作答；给「红烧肉怎么做」这种真无关的
+        问题，它又能正确拒答（4/4 实测）。
+
+    根因：rerank 分数跨 query 极不稳定（实测 0.0000228 ~ 0.7199，跨越五个
+    数量级），「误拒的元问题」和「真无关的内容」在这个区间里重叠，不存在
+    安全的阈值。所以判断权交给 LLM 和 prompt 规则。
     """
-    llm = FakeLLM()
+    llm = FakeLLM(answer="这份文档讲的是技术架构。")
     monkeypatch.setattr(chat_module, "get_llm", lambda: llm)
     monkeypatch.setattr(chat_module, "get_vector_store",
-                        lambda: FakeStore([payload(0.0), payload(0.0, index=1)]))
+                        lambda: FakeStore([payload(0.0032), payload(0.0011, index=1)]))
     monkeypatch.setattr(chat_module, "get_embedder", lambda: FakeEmbedder())
-    monkeypatch.setattr(chat_module, "get_reranker", lambda: FakeReranker([0.0, 0.0]))
+    monkeypatch.setattr(chat_module, "get_reranker", lambda: FakeReranker([0.0032, 0.0011]))
     h = await auth(client)
 
-    body = (await client.post(CHAT, json={"question": "红烧肉怎么做"}, headers=h)).json()
+    body = (await client.post(CHAT, json={"question": "文档在讲什么"}, headers=h)).json()
 
-    assert body["answer"] == REFUSAL_TEXT
-    assert body["refused"] is True
-    assert body["sources"] == []
-    assert llm.calls == [], "分数过低时不该花 token 调 LLM"
+    assert len(llm.calls) == 1, "低分也必须交给 LLM 判断，不能短路"
+    assert body["refused"] is False
+    assert body["answer"] == "这份文档讲的是技术架构。"
 
 
 async def test_medium_score_still_calls_llm(
@@ -290,7 +296,6 @@ async def test_medium_score_still_calls_llm(
 
     回归依据：实测「Windows 上怎么安装」这个**文档里确实有答案**、
     但问得含糊的问题，rerank 最高分只有 0.2785。
-    阈值若设为 0.3 会把它误判成"没有资料"。
     """
     llm = FakeLLM(answer="根据资料，Windows 上可以这样安装。")
     monkeypatch.setattr(chat_module, "get_llm", lambda: llm)
@@ -304,6 +309,29 @@ async def test_medium_score_still_calls_llm(
 
     assert len(llm.calls) == 1, "灰区必须交给 LLM 判断"
     assert body["refused"] is False
+
+
+async def test_llm_itself_refuses_when_context_is_irrelevant(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真正无关时由 **LLM 自己**拒答 —— 这才是现在的防线。
+
+    实测：把明显无关的上下文给 deepseek-chat，它按 prompt 规则正确拒答
+    （「红烧肉怎么做」和「公司的年假有几天」都对）。
+    所以去掉分数短路不会让模型开始编答案。
+    """
+    llm = FakeLLM(answer=f"{REFUSAL_TEXT}。")
+    monkeypatch.setattr(chat_module, "get_llm", lambda: llm)
+    monkeypatch.setattr(chat_module, "get_vector_store", lambda: FakeStore())
+    monkeypatch.setattr(chat_module, "get_embedder", lambda: FakeEmbedder())
+    monkeypatch.setattr(chat_module, "get_reranker", lambda: FakeReranker([1e-8]))
+    h = await auth(client)
+
+    body = (await client.post(CHAT, json={"question": "红烧肉怎么做"}, headers=h)).json()
+
+    assert len(llm.calls) == 1, "要先交给 LLM，由它判断并拒答"
+    assert body["refused"] is True
+    assert body["answer"] == f"{REFUSAL_TEXT}。"
 
 
 async def test_empty_knowledge_base_is_refused(

@@ -17,8 +17,37 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.core.config import settings  # noqa: E402
 from app.core.db import Base, enable_sqlite_foreign_keys, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolate_qdrant(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """把向量库路径指向临时目录，避免与正在运行的开发服务器抢锁。
+
+    ⚠️ 这个 fixture 不是可有可无的：
+
+        Qdrant 本地模式**同一个存储路径只允许一个 client**。默认配置指向
+        backend/data/qdrant，而开发服务器（uvicorn）会一直占着它的锁。
+        只要开发服务器开着，任何真的构造 QdrantVectorStore 的测试都会炸：
+
+            RuntimeError: Storage folder ...\\backend\\data\\qdrant
+            is already accessed by another instance of Qdrant client.
+
+        表现为「测试莫名其妙失败」，而且**只有在开发服务器运行时才复现** ——
+        测试不该依赖这种外部状态。
+
+        顺带还有一个更重要的理由：测试绝不该碰开发者真实的向量库目录。
+        万一测试里写了什么破坏性操作，真实数据就没了。
+
+    QDRANT_PATH 用绝对路径：resolved_qdrant_path 对绝对路径原样返回，
+    不会再去拼 backend/ 前缀。
+    """
+    original = settings.QDRANT_PATH
+    settings.QDRANT_PATH = str(tmp_path_factory.mktemp("qdrant"))
+    yield
+    settings.QDRANT_PATH = original
 
 
 @pytest.fixture(scope="session")

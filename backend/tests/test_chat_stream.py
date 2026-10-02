@@ -224,33 +224,54 @@ async def test_stream_saves_messages(client: AsyncClient, monkeypatch,
 # ---------------------------------------------------------------------------
 # 短路
 # ---------------------------------------------------------------------------
-async def test_short_circuit_emits_full_sequence(client: AsyncClient, monkeypatch) -> None:
-    """短路也要发完整的事件序列（meta + delta + done）。
+async def test_empty_knowledge_base_emits_full_sequence(client: AsyncClient, monkeypatch) -> None:
+    """知识库为空（一个候选都没有）时要发完整的事件序列（meta + delta + done）。
 
     这样前端**不用特判**：看到 meta 就建气泡，看到 delta 就追加，
     看到 done 就收尾。缺任何一个都会让前端的处理逻辑多一个分支。
+
+    ⚠️ 注意短路条件只有「没有候选」，**不含**「分数低」——
+        低分（比如元问题「文档在讲什么」的 0.0032）必须交给 LLM 判断，
+        详见 test_low_score_still_calls_llm。
     """
-    llm = install(monkeypatch,
-                  store=FakeStore([payload(0.0), payload(0.0, index=1)]),
-                  reranker=FakeReranker([0.0, 0.0]))
+    llm = install(monkeypatch, store=FakeStore([]))
     h = await auth(client)
 
     events = parse_sse((await client.post(
-        STREAM, json={"question": "文档里没有的问题"}, headers=h)).text)
+        STREAM, json={"question": "知识库还空着"}, headers=h)).text)
 
     assert [e["type"] for e in events] == ["meta", "delta", "done"]
     assert events[0]["sources"] == []
     assert events[0]["retrieved"] == 0
     assert events[1]["text"] == REFUSAL_TEXT
     assert events[2]["refused"] is True
-    assert llm.calls == [], "短路不该调 LLM"
+    assert llm.calls == [], "没有候选时不该调 LLM"
 
 
-async def test_short_circuit_still_saves_messages(client: AsyncClient, monkeypatch,
-                                                  db_session: AsyncSession) -> None:
+async def test_low_score_still_streams_from_llm(client: AsyncClient, monkeypatch) -> None:
+    """分数很低也要交给 LLM —— 不能按分数短路。
+
+    回归依据：用户问「文档在讲什么」（元问题），真实 rerank 最高只有 0.0032，
+    被 0.01 的阈值误拒，而答案就在上下文里。详见 config 里的说明。
+    """
+    llm = install(monkeypatch,
+                  store=FakeStore([payload(0.0032), payload(0.0011, index=1)]),
+                  reranker=FakeReranker([0.0032, 0.0011]),
+                  llm=FakeLLM(answer="讲的是技术架构。"))
+    h = await auth(client)
+
+    events = parse_sse((await client.post(
+        STREAM, json={"question": "文档在讲什么"}, headers=h)).text)
+
+    assert len(llm.calls) == 1, "低分也必须交给 LLM"
+    assert events[-1]["answer"] == "讲的是技术架构。"
+    assert events[-1]["refused"] is False
+
+
+async def test_empty_knowledge_base_still_saves_messages(client: AsyncClient, monkeypatch,
+                                                         db_session: AsyncSession) -> None:
     """短路时提问和拒答也要进历史 —— 用户能看到自己问过什么。"""
-    install(monkeypatch, store=FakeStore([payload(0.0)]),
-            reranker=FakeReranker([0.0]))
+    install(monkeypatch, store=FakeStore([]))
     h = await auth(client)
 
     events = parse_sse((await client.post(
@@ -264,17 +285,6 @@ async def test_short_circuit_still_saves_messages(client: AsyncClient, monkeypat
     assert [m.role for m in rows] == ["user", "assistant"]
     assert rows[1].content == REFUSAL_TEXT
     assert rows[1].sources == []
-
-
-async def test_empty_knowledge_base_short_circuits(client: AsyncClient, monkeypatch) -> None:
-    llm = install(monkeypatch, store=FakeStore([]))
-    h = await auth(client)
-
-    events = parse_sse((await client.post(
-        STREAM, json={"question": "随便问"}, headers=h)).text)
-
-    assert events[-1]["refused"] is True
-    assert llm.calls == []
 
 
 # ---------------------------------------------------------------------------
