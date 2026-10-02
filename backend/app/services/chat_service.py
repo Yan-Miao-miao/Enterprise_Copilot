@@ -196,6 +196,106 @@ class ChatService:
         )
 
     # -----------------------------------------------------------------------
+    # 流式问答
+    # -----------------------------------------------------------------------
+    async def prepare(
+        self,
+        *,
+        user_id: int,
+        question: str,
+        conversation_id: int | None = None,
+        top_k: int | None = None,
+        top_n: int | None = None,
+    ) -> tuple[int, list[dict], list[dict], int, float | None, bool]:
+        """流式路径的前半段：取会话、读历史、检索、判断是否短路。
+
+        返回 (conv_id, messages, sources, retrieved, top_score, short_circuit)。
+
+        为什么把"前半段"和"流式生成"拆开：
+            前半段全是 await 完成的确定动作，异常可以按普通 HTTP 错误
+            返回（此时还没开始流，状态码还能改）。
+            一旦开始 yield，响应头就发出去了，**之后无法再改状态码** ——
+            所以能在流开始前做完的事，都要在流开始前做完。
+        """
+        normalized = (question or "").strip()
+        if not normalized:
+            raise InvalidQuestionError()
+
+        if conversation_id is None:
+            conv = await self.repo.create(
+                user_id=user_id, title=normalized[:TITLE_MAX_CHARS]
+            )
+        else:
+            conv = await self.repo.get_by_id(conversation_id)
+            if conv is None or conv.user_id != user_id:
+                raise ConversationNotFoundError()
+
+        recent = await self.repo.get_messages(
+            conv.id, limit=settings.RAG_HISTORY_ROUNDS * 2
+        )
+        history = [{"role": m.role, "content": m.content} for m in recent]
+
+        chunks: list[RetrievedChunk] = await self.retriever.retrieve(
+            normalized, top_k=top_k, rerank=True, top_n=top_n
+        )
+        top_score = chunks[0].score if chunks else None
+
+        sources = [
+            {
+                "document_id": c.document_id,
+                "chunk_index": c.chunk_index,
+                "filename": c.filename,
+                "score": c.score,
+                "text": c.text,
+            }
+            for c in chunks
+        ]
+
+        # 分数太低或没有候选 -> 短路，不发流（前端收到 meta + done 即可）
+        if not chunks or top_score < settings.RAG_MIN_RERANK_SCORE:
+            logger.info(
+                "检索无可用资料，流式路径直接拒绝",
+                conversation_id=conv.id,
+                top_score=top_score,
+            )
+            return conv.id, [], [], 0, top_score, True
+
+        messages = build_messages(normalized, chunks, history=history)
+        return conv.id, messages, sources, len(chunks), top_score, False
+
+    async def save_user_message(self, *, conv_id: int, question: str) -> None:
+        """先把提问落库。
+
+        为什么要抢在生成之前存：模型调用可能失败、用户可能中途关闭页面。
+        先把提问存下来，历史里至少留下"用户问了什么" ——
+        否则用户会看到自己的问题凭空消失。
+        """
+        await self.repo.add_message(
+            conversation_id=conv_id, role=MessageRole.USER, content=question
+        )
+
+    async def save_assistant_message(
+        self, *, conv_id: int, answer: str, sources: list[dict]
+    ) -> int:
+        """把助手的回答落库，返回消息 id。"""
+        msg = await self.repo.add_message(
+            conversation_id=conv_id,
+            role=MessageRole.ASSISTANT,
+            content=answer,
+            sources=sources,
+        )
+        await self.repo.touch(conv_id)
+        return msg.id
+
+    async def answer_stream(self, messages: list[dict]):
+        """转发 LLM 的流式输出。
+
+        这一层只做类型收敛（把具体实现藏在 Protocol 后面），不加业务逻辑。
+        """
+        async for piece in self.llm.chat_stream(messages):
+            yield piece
+
+    # -----------------------------------------------------------------------
     # 会话历史
     # -----------------------------------------------------------------------
     async def list_conversations(
