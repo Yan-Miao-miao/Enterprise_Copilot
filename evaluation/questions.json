@@ -1,0 +1,93 @@
+{
+  "_说明": [
+    "RAG 检索评测集。每个可答问题的正确来源文档**必须唯一** —— 否则命中率没有意义。",
+    "expect_doc 写的是上传时的文件名（会原样存进向量库 payload 的 filename 字段）。",
+    "expect_doc 为 null 的是负样本：知识库里确实没有这个信息，理想情况是分数明显偏低。",
+    "设计要点：3 份制度文档只占整个语料约 15% 的 chunk，",
+    "而 PROJECT_NOTES / sprint2_design 两份就占了 75% —— 这种不均衡是有意的，",
+    "它能测出「少数派文档会不会被大文档挤掉」。"
+  ],
+
+  "corpus": [
+    { "path": "docs/PROJECT_NOTES.md", "note": "项目笔记，31KB，语料里最大的文档" },
+    { "path": "docs/sprint2_design.md", "note": "Sprint 2 设计文档，30KB" },
+    { "path": "evaluation/corpus/员工休假管理制度.md", "note": "制度类对照组" },
+    { "path": "evaluation/corpus/费用报销管理办法.md", "note": "制度类对照组" },
+    { "path": "evaluation/corpus/考勤与加班管理规定.md", "note": "制度类对照组" },
+    { "path": "docs/Enterprise_Copilot_PRD_v1.0.docx", "note": "PRD，小但主题相近的干扰项" },
+    { "path": "docs/Enterprise_Copilot_技术架构设计_v1.0.docx", "note": "架构设计" },
+    { "path": "docs/Enterprise_Copilot_开发路线计划_v1.0.docx", "note": "路线计划" }
+  ],
+
+  "questions": [
+    { "id": "leave-01", "q": "年假天数是怎么按司龄划分的？", "expect_doc": "员工休假管理制度.md", "fact": "满1年5天/满3年7天/满5年10天/满10年15天" },
+    { "id": "leave-02", "q": "当年没休完的年假最晚可以顺延到什么时候？", "expect_doc": "员工休假管理制度.md", "fact": "次年3月31日前" },
+    { "id": "leave-03", "q": "连续请病假 10 天，工资按什么比例发？", "expect_doc": "员工休假管理制度.md", "fact": "基本工资的80%" },
+    { "id": "leave-04", "q": "婚假有几天？需要在多久之内休完？", "expect_doc": "员工休假管理制度.md", "fact": "10天，领证后12个月内" },
+    { "id": "leave-05", "q": "女员工产假一共多少天？", "expect_doc": "员工休假管理制度.md", "fact": "158天" },
+    { "id": "leave-06", "q": "配偶的父母去世，员工有丧假吗？几天？", "expect_doc": "员工休假管理制度.md", "fact": "2天" },
+    { "id": "leave-07", "q": "全年事假累计上限是多少天？", "expect_doc": "员工休假管理制度.md", "fact": "15天" },
+    { "id": "leave-08", "q": "新入职员工当年的年假天数怎么折算？", "expect_doc": "员工休假管理制度.md", "fact": "剩余日历天数÷365×全年应享天数" },
+
+    { "id": "exp-01", "q": "去上海出差，住宿费每晚最多能报销多少？", "expect_doc": "费用报销管理办法.md", "fact": "一线城市600元" },
+    { "id": "exp-02", "q": "费用发生后多久之内必须提交报销？", "expect_doc": "费用报销管理办法.md", "fact": "60个自然日" },
+    { "id": "exp-03", "q": "出差的伙食补助标准是多少？", "expect_doc": "费用报销管理办法.md", "fact": "每人每天100元定额" },
+    { "id": "exp-04", "q": "普通员工的通讯补贴是多少？", "expect_doc": "费用报销管理办法.md", "fact": "每月100元" },
+    { "id": "exp-05", "q": "报销审批通过后，钱什么时候到账？", "expect_doc": "费用报销管理办法.md", "fact": "次月15日" },
+    { "id": "exp-06", "q": "加班到几点可以报销回家的打车费？上限多少？", "expect_doc": "费用报销管理办法.md", "fact": "21:00以后，单次不超过100元" },
+    { "id": "exp-07", "q": "办公用品采购单笔 5000 元需要谁审批？", "expect_doc": "费用报销管理办法.md", "fact": "2000-10000元由分管副总审批" },
+
+    { "id": "att-01", "q": "公司的午休时间是几点到几点？", "expect_doc": "考勤与加班管理规定.md", "fact": "12:00至13:30" },
+    { "id": "att-02", "q": "每月最多可以补卡几次？超了会怎样？", "expect_doc": "考勤与加班管理规定.md", "fact": "3次，超过每次扣全勤奖20%" },
+    { "id": "att-03", "q": "全勤奖是多少钱？", "expect_doc": "考勤与加班管理规定.md", "fact": "每月500元" },
+    { "id": "att-04", "q": "法定节假日加班，加班费怎么算？", "expect_doc": "考勤与加班管理规定.md", "fact": "日工资300%，不可用调休替代" },
+    { "id": "att-05", "q": "调休必须在多久之内用完？过期怎么办？", "expect_doc": "考勤与加班管理规定.md", "fact": "6个月内，逾期作废" },
+    { "id": "att-06", "q": "旷工 1 天会怎么处理？", "expect_doc": "考勤与加班管理规定.md", "fact": "扣当日工资3倍+书面警告" },
+    { "id": "att-07", "q": "弹性工作制的核心工作时间是几点到几点？", "expect_doc": "考勤与加班管理规定.md", "fact": "10:30至16:30" },
+
+    { "id": "proj-01", "q": "为什么项目里不用 passlib 做密码哈希？", "expect_doc": "PROJECT_NOTES.md", "fact": "passlib 停止维护且与 bcrypt>=4.1 不兼容" },
+    { "id": "proj-02", "q": "Qdrant 本地模式的 point id 支持什么格式？", "expect_doc": "PROJECT_NOTES.md", "fact": "只接受合法 UUID 或整数" },
+    { "id": "proj-03", "q": "删除文档时为什么必须按特定顺序执行？", "expect_doc": "PROJECT_NOTES.md", "fact": "向量→文件→记录，否则留孤儿向量" },
+    { "id": "proj-04", "q": "为什么数据库时间戳要用 AwareDateTime 而不是 DateTime？", "expect_doc": "PROJECT_NOTES.md", "fact": "SQLite/MySQL 不保存时区，读回来变 naive" },
+    { "id": "proj-05", "q": "Sprint 2 打算怎么设计文档状态机？", "expect_doc": "sprint2_design.md", "fact": "pending→parsing→embedding→ready/failed" },
+    { "id": "proj-06", "q": "整个项目一共规划了几个 Sprint？", "expect_doc": "Enterprise_Copilot_开发路线计划_v1.0.docx", "fact": "Sprint 0 到 Sprint 6" },
+    { "id": "proj-07", "q": "第一版明确说哪些功能不做？", "expect_doc": "Enterprise_Copilot_PRD_v1.0.docx", "fact": "多Agent/自动操作企业系统/OCR发票/多租户SaaS/Kafka/微服务" },
+    { "id": "proj-08", "q": "RAG 的查询流程是怎样设计的？", "expect_doc": "Enterprise_Copilot_技术架构设计_v1.0.docx", "fact": "Query Rewrite→Hybrid Retrieval→Rerank→Context→LLM" },
+
+    { "id": "neg-01", "q": "公司年会在每年的什么时候举办？", "expect_doc": null },
+    { "id": "neg-02", "q": "员工可以带宠物来上班吗？", "expect_doc": null },
+    { "id": "neg-03", "q": "公司停车场的月租是多少钱？", "expect_doc": null },
+    { "id": "neg-04", "q": "食堂今天的菜单是什么？", "expect_doc": null }
+  ],
+
+  "_负样本说明": "负样本不参与命中率计算，只看检索最高分 —— 用来观察「完全无关时分数有多低」。",
+
+  "_多轮指代测试": {
+    "说明": [
+      "单独一组：模拟多轮对话，第二问依赖上一轮的语境。",
+      "现在的检索用的是**原始问题**，不含历史，所以「那病假呢」这类问题",
+      "检索分应该极低 —— 这是已知问题，用来量化它有多严重。",
+      "跑法：先问 context_question 建立语境，再问 followup。"
+    ],
+    "cases": [
+      {
+        "id": "mt-01",
+        "context_question": "年假天数是怎么按司龄划分的？",
+        "followup": "那病假呢？",
+        "expect_doc": "员工休假管理制度.md"
+      },
+      {
+        "id": "mt-02",
+        "context_question": "去上海出差住宿费标准是多少？",
+        "followup": "那北京呢？",
+        "expect_doc": "费用报销管理办法.md"
+      },
+      {
+        "id": "mt-03",
+        "context_question": "法定节假日加班费怎么算？",
+        "followup": "休息日加班呢？",
+        "expect_doc": "考勤与加班管理规定.md"
+      }
+    ]
+  }
+}

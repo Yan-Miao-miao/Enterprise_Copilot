@@ -1,0 +1,521 @@
+{
+  "summary": {
+    "n_answerable": 30,
+    "hit_at_n": 30,
+    "hit_rate": 1.0,
+    "top1": 28,
+    "top1_rate": 0.9333333333333333,
+    "mrr": 0.9666666666666667,
+    "top_n": 5
+  },
+  "rows": [
+    {
+      "id": "leave-01",
+      "q": "年假天数是怎么按司龄划分的？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.9045833945274353,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "leave-02",
+      "q": "当年没休完的年假最晚可以顺延到什么时候？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.9036118388175964,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "leave-03",
+      "q": "连续请病假 10 天，工资按什么比例发？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.9239963293075562,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "leave-04",
+      "q": "婚假有几天？需要在多久之内休完？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.5022149682044983,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "leave-05",
+      "q": "女员工产假一共多少天？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.883272647857666,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "leave-06",
+      "q": "配偶的父母去世，员工有丧假吗？几天？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.9744036793708801,
+      "hits": [
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "leave-07",
+      "q": "全年事假累计上限是多少天？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.937717080116272,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "leave-08",
+      "q": "新入职员工当年的年假天数怎么折算？",
+      "expect": "员工休假管理制度.md",
+      "rank": 1,
+      "top1": "员工休假管理制度.md",
+      "top_score": 0.9934689998626709,
+      "hits": [
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "exp-01",
+      "q": "去上海出差，住宿费每晚最多能报销多少？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.9626947045326233,
+      "hits": [
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "exp-02",
+      "q": "费用发生后多久之内必须提交报销？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.9722669124603271,
+      "hits": [
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "exp-03",
+      "q": "出差的伙食补助标准是多少？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.9008355140686035,
+      "hits": [
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "exp-04",
+      "q": "普通员工的通讯补贴是多少？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.9449429512023926,
+      "hits": [
+        "费用报销管理办法.md",
+        "员工休假管理制度.md",
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "exp-05",
+      "q": "报销审批通过后，钱什么时候到账？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.7940354943275452,
+      "hits": [
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "exp-06",
+      "q": "加班到几点可以报销回家的打车费？上限多少？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.9653378129005432,
+      "hits": [
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "费用报销管理办法.md"
+      ]
+    },
+    {
+      "id": "exp-07",
+      "q": "办公用品采购单笔 5000 元需要谁审批？",
+      "expect": "费用报销管理办法.md",
+      "rank": 1,
+      "top1": "费用报销管理办法.md",
+      "top_score": 0.9130902886390686,
+      "hits": [
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md",
+        "Enterprise_Copilot_PRD_v1.0.docx"
+      ]
+    },
+    {
+      "id": "att-01",
+      "q": "公司的午休时间是几点到几点？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.9656688570976257,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "费用报销管理办法.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "att-02",
+      "q": "每月最多可以补卡几次？超了会怎样？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.6649447679519653,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "费用报销管理办法.md",
+        "费用报销管理办法.md"
+      ]
+    },
+    {
+      "id": "att-03",
+      "q": "全勤奖是多少钱？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.8958097696304321,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "att-04",
+      "q": "法定节假日加班，加班费怎么算？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.9474390149116516,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "费用报销管理办法.md"
+      ]
+    },
+    {
+      "id": "att-05",
+      "q": "调休必须在多久之内用完？过期怎么办？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.574499249458313,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "att-06",
+      "q": "旷工 1 天会怎么处理？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.8463466763496399,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "员工休假管理制度.md"
+      ]
+    },
+    {
+      "id": "att-07",
+      "q": "弹性工作制的核心工作时间是几点到几点？",
+      "expect": "考勤与加班管理规定.md",
+      "rank": 1,
+      "top1": "考勤与加班管理规定.md",
+      "top_score": 0.993436336517334,
+      "hits": [
+        "考勤与加班管理规定.md",
+        "费用报销管理办法.md",
+        "考勤与加班管理规定.md",
+        "员工休假管理制度.md",
+        "考勤与加班管理规定.md"
+      ]
+    },
+    {
+      "id": "proj-01",
+      "q": "为什么项目里不用 passlib 做密码哈希？",
+      "expect": "PROJECT_NOTES.md",
+      "rank": 1,
+      "top1": "PROJECT_NOTES.md",
+      "top_score": 0.633357048034668,
+      "hits": [
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md"
+      ]
+    },
+    {
+      "id": "proj-02",
+      "q": "Qdrant 本地模式的 point id 支持什么格式？",
+      "expect": "PROJECT_NOTES.md",
+      "rank": 2,
+      "top1": "sprint2_design.md",
+      "top_score": 0.9828308820724487,
+      "hits": [
+        "sprint2_design.md",
+        "PROJECT_NOTES.md",
+        "sprint2_design.md",
+        "sprint2_design.md",
+        "sprint2_design.md"
+      ]
+    },
+    {
+      "id": "proj-03",
+      "q": "删除文档时为什么必须按特定顺序执行？",
+      "expect": "PROJECT_NOTES.md",
+      "rank": 1,
+      "top1": "PROJECT_NOTES.md",
+      "top_score": 0.6372882723808289,
+      "hits": [
+        "PROJECT_NOTES.md",
+        "sprint2_design.md",
+        "PROJECT_NOTES.md",
+        "sprint2_design.md",
+        "PROJECT_NOTES.md"
+      ]
+    },
+    {
+      "id": "proj-04",
+      "q": "为什么数据库时间戳要用 AwareDateTime 而不是 DateTime？",
+      "expect": "PROJECT_NOTES.md",
+      "rank": 1,
+      "top1": "PROJECT_NOTES.md",
+      "top_score": 0.9355214834213257,
+      "hits": [
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md"
+      ]
+    },
+    {
+      "id": "proj-05",
+      "q": "Sprint 2 打算怎么设计文档状态机？",
+      "expect": "sprint2_design.md",
+      "rank": 2,
+      "top1": "PROJECT_NOTES.md",
+      "top_score": 0.9633586406707764,
+      "hits": [
+        "PROJECT_NOTES.md",
+        "sprint2_design.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "sprint2_design.md"
+      ]
+    },
+    {
+      "id": "proj-06",
+      "q": "整个项目一共规划了几个 Sprint？",
+      "expect": "Enterprise_Copilot_开发路线计划_v1.0.docx",
+      "rank": 1,
+      "top1": "Enterprise_Copilot_开发路线计划_v1.0.docx",
+      "top_score": 0.11605335772037506,
+      "hits": [
+        "Enterprise_Copilot_开发路线计划_v1.0.docx",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md",
+        "Enterprise_Copilot_开发路线计划_v1.0.docx"
+      ]
+    },
+    {
+      "id": "proj-07",
+      "q": "第一版明确说哪些功能不做？",
+      "expect": "Enterprise_Copilot_PRD_v1.0.docx",
+      "rank": 1,
+      "top1": "Enterprise_Copilot_PRD_v1.0.docx",
+      "top_score": 0.9561664462089539,
+      "hits": [
+        "Enterprise_Copilot_PRD_v1.0.docx",
+        "Enterprise_Copilot_PRD_v1.0.docx",
+        "sprint2_design.md",
+        "PROJECT_NOTES.md",
+        "PROJECT_NOTES.md"
+      ]
+    },
+    {
+      "id": "proj-08",
+      "q": "RAG 的查询流程是怎样设计的？",
+      "expect": "Enterprise_Copilot_技术架构设计_v1.0.docx",
+      "rank": 1,
+      "top1": "Enterprise_Copilot_技术架构设计_v1.0.docx",
+      "top_score": 0.8817752003669739,
+      "hits": [
+        "Enterprise_Copilot_技术架构设计_v1.0.docx",
+        "Enterprise_Copilot_PRD_v1.0.docx",
+        "Enterprise_Copilot_技术架构设计_v1.0.docx",
+        "PROJECT_NOTES.md",
+        "Enterprise_Copilot_PRD_v1.0.docx"
+      ]
+    }
+  ],
+  "negatives": [
+    {
+      "id": "neg-01",
+      "q": "公司年会在每年的什么时候举办？",
+      "top_score": 0.0013314265524968505,
+      "top1": "费用报销管理办法.md"
+    },
+    {
+      "id": "neg-02",
+      "q": "员工可以带宠物来上班吗？",
+      "top_score": 0.003616506466642022,
+      "top1": "考勤与加班管理规定.md"
+    },
+    {
+      "id": "neg-03",
+      "q": "公司停车场的月租是多少钱？",
+      "top_score": 0.009925204329192638,
+      "top1": "费用报销管理办法.md"
+    },
+    {
+      "id": "neg-04",
+      "q": "食堂今天的菜单是什么？",
+      "top_score": 0.0012602474307641387,
+      "top1": "考勤与加班管理规定.md"
+    }
+  ],
+  "multiturn": [
+    {
+      "id": "mt-01",
+      "expect": "员工休假管理制度.md",
+      "full_question": "年假天数是怎么按司龄划分的？",
+      "full_rank": 1,
+      "full_score": 0.9041261672973633,
+      "followup": "那病假呢？",
+      "followup_rank": 1,
+      "followup_score": 0.05302911996841431
+    },
+    {
+      "id": "mt-02",
+      "expect": "费用报销管理办法.md",
+      "full_question": "去上海出差住宿费标准是多少？",
+      "full_rank": 1,
+      "full_score": 0.8434239625930786,
+      "followup": "那北京呢？",
+      "followup_rank": 1,
+      "followup_score": 0.005361841060221195
+    },
+    {
+      "id": "mt-03",
+      "expect": "考勤与加班管理规定.md",
+      "full_question": "法定节假日加班费怎么算？",
+      "full_rank": 1,
+      "full_score": 0.8916870355606079,
+      "followup": "休息日加班呢？",
+      "followup_rank": 1,
+      "followup_score": 0.8189873099327087
+    }
+  ]
+}
