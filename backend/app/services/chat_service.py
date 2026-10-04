@@ -16,6 +16,7 @@ from app.core.logging import get_logger
 from app.models.conversation import MessageRole
 from app.rag.llm import LLMProvider
 from app.rag.prompt import REFUSAL_TEXT, build_messages, is_refusal
+from app.rag.query_rewriter import QueryRewriter
 from app.rag.retriever import RetrievedChunk, Retriever
 from app.repositories.conversation_repository import ConversationRepository
 
@@ -36,6 +37,9 @@ class ChatResult:
     retrieved: int
     top_score: float | None
     refused: bool
+    # 实际用于检索的问题。多轮追问时它和用户原话不同 ——
+    # 暴露出来是为了能验证改写有没有生效、改成了什么。
+    search_query: str = ""
 
 
 class ChatService:
@@ -45,11 +49,13 @@ class ChatService:
         *,
         retriever: Retriever,
         llm: LLMProvider,
+        rewriter: QueryRewriter,
     ) -> None:
         self.db = db
         self.repo = ConversationRepository(db)
         self.retriever = retriever
         self.llm = llm
+        self.rewriter = rewriter
 
     async def ask(
         self,
@@ -85,13 +91,22 @@ class ChatService:
         )
         history = [{"role": m.role, "content": m.content} for m in recent]
 
-        # ---------- 3. 检索 ----------
+        # ---------- 3. 查询改写 ----------
+        # 多轮对话里用户常常只说一句指代式追问（「那病假呢？」），
+        # 这句话本身不含可检索信息。实测检索分数会退化到 0.6%~5.9%。
+        # 所以检索前先用历史把它补全成完整问题。
+        #
+        # ⚠️ 改写只用于**检索**，历史里存的仍是用户的原话 —— 用户看到自己的
+        #    提问被改写了会很困惑，而且第二轮的历史又会被再次改写，越滚越偏。
+        search_query = await self.rewriter.rewrite(normalized, history)
+
+        # ---------- 4. 检索 ----------
         chunks: list[RetrievedChunk] = await self.retriever.retrieve(
-            normalized, top_k=top_k, rerank=True, top_n=top_n
+            search_query, top_k=top_k, rerank=True, top_n=top_n
         )
         top_score = chunks[0].score if chunks else None
 
-        # ---------- 4. 无候选时短路 ----------
+        # ---------- 5. 无候选时短路 ----------
         # ⚠️ 只在**一个候选都没有**时短路（空知识库、检索真的什么都没返回）。
         #
         # 曾经这里还判断"分数太低就短路"，后来实测推翻了：
@@ -118,13 +133,16 @@ class ChatService:
                 retrieved=0,
                 top_score=top_score,
                 refused=True,
+                search_query=search_query,
             )
 
-        # ---------- 5. 组装 prompt 并调用 LLM ----------
+        # ---------- 6. 组装 prompt 并调用 LLM ----------
+        # ⚠️ 注意这里传的是 normalized（用户原话）而不是 search_query：
+        #    改写是为了**检索**，不是为了回答。回答要针对用户真正问的那句话。
         messages = build_messages(normalized, chunks, history=history)
         answer = await self.llm.chat(messages)
 
-        # ---------- 6. 存历史 ----------
+        # ---------- 7. 存历史 ----------
         sources = [
             {
                 "document_id": c.document_id,
@@ -143,6 +161,7 @@ class ChatService:
             retrieved=len(chunks),
             top_score=top_score,
             refused=is_refusal(answer),
+            search_query=search_query,
         )
 
     async def _save_and_return(
@@ -155,6 +174,7 @@ class ChatService:
         retrieved: int,
         top_score: float | None,
         refused: bool,
+        search_query: str = "",
     ) -> ChatResult:
         """把这一问一答写库，并返回结果。
 
@@ -191,6 +211,7 @@ class ChatService:
             retrieved=retrieved,
             top_score=top_score,
             refused=refused,
+            search_query=search_query,
         )
 
     # -----------------------------------------------------------------------
@@ -204,10 +225,11 @@ class ChatService:
         conversation_id: int | None = None,
         top_k: int | None = None,
         top_n: int | None = None,
-    ) -> tuple[int, list[dict], list[dict], int, float | None, bool]:
-        """流式路径的前半段：取会话、读历史、检索、判断是否短路。
+    ) -> tuple[int, list[dict], list[dict], int, float | None, bool, str]:
+        """流式路径的前半段：取会话、读历史、改写查询、检索、判断是否短路。
 
-        返回 (conv_id, messages, sources, retrieved, top_score, short_circuit)。
+        返回 (conv_id, messages, sources, retrieved, top_score,
+              short_circuit, search_query)。
 
         为什么把"前半段"和"流式生成"拆开：
             前半段全是 await 完成的确定动作，异常可以按普通 HTTP 错误
@@ -233,8 +255,11 @@ class ChatService:
         )
         history = [{"role": m.role, "content": m.content} for m in recent]
 
+        # 查询改写只用于检索，历史里存的仍是用户原话（同 ask()）
+        search_query = await self.rewriter.rewrite(normalized, history)
+
         chunks: list[RetrievedChunk] = await self.retriever.retrieve(
-            normalized, top_k=top_k, rerank=True, top_n=top_n
+            search_query, top_k=top_k, rerank=True, top_n=top_n
         )
         top_score = chunks[0].score if chunks else None
 
@@ -258,10 +283,10 @@ class ChatService:
                 conversation_id=conv.id,
                 top_score=top_score,
             )
-            return conv.id, [], [], 0, top_score, True
+            return conv.id, [], [], 0, top_score, True, search_query
 
         messages = build_messages(normalized, chunks, history=history)
-        return conv.id, messages, sources, len(chunks), top_score, False
+        return conv.id, messages, sources, len(chunks), top_score, False, search_query
 
     async def save_user_message(self, *, conv_id: int, question: str) -> None:
         """先把提问落库。

@@ -25,6 +25,7 @@ from app.core.logging import get_logger
 from app.models.user import User
 from app.rag.llm import get_llm
 from app.rag.prompt import REFUSAL_TEXT, is_refusal
+from app.rag.query_rewriter import LLMQueryRewriter
 from app.rag.retriever import Retriever
 from app.rag.sse import (
     SSE_HEADERS,
@@ -54,9 +55,10 @@ router = APIRouter(tags=["问答"])
 def _build_service(db: AsyncSession) -> ChatService:
     """组装一次问答所需的依赖。
 
-    放在这里而不是每个端点里重复一遍：问答的依赖链有四层
-    （store / embedder / reranker / llm），散落各处很容易漏一个。
+    放在这里而不是每个端点里重复一遍：问答的依赖链有五层
+    （store / embedder / reranker / llm / rewriter），散落各处很容易漏一个。
     """
+    llm = get_llm()
     return ChatService(
         db,
         retriever=Retriever(
@@ -64,7 +66,9 @@ def _build_service(db: AsyncSession) -> ChatService:
             embedder=get_embedder(),
             reranker=get_reranker(),
         ),
-        llm=get_llm(),
+        llm=llm,
+        # 改写复用同一个 LLM —— 不需要为它单独配一套凭据
+        rewriter=LLMQueryRewriter(llm),
     )
 
 
@@ -90,6 +94,7 @@ async def chat(
         retrieved=result.retrieved,
         top_score=result.top_score,
         refused=result.refused,
+        search_query=result.search_query,
     )
 
 
@@ -128,14 +133,14 @@ async def chat_stream(
     service = _build_service(db)
 
     # 前半段在流开始前完成 —— 这里的异常会走正常的错误处理器
-    conv_id, messages, sources, retrieved, top_score, short_circuit = (
-        await service.prepare(
-            user_id=current_user.id,
-            question=payload.question,
-            conversation_id=payload.conversation_id,
-            top_k=payload.top_k,
-            top_n=payload.top_n,
-        )
+    (
+        conv_id, messages, sources, retrieved, top_score, short_circuit, search_query,
+    ) = await service.prepare(
+        user_id=current_user.id,
+        question=payload.question,
+        conversation_id=payload.conversation_id,
+        top_k=payload.top_k,
+        top_n=payload.top_n,
     )
 
     question = payload.question.strip()

@@ -189,50 +189,93 @@ async def run_questions(client, headers, questions, top_n) -> dict:
 
 
 async def run_multiturn(client, headers, cases, top_n) -> list[dict]:
-    """多轮指代：对照「完整问题」与「指代式追问」的检索表现。
+    """多轮指代：量化「查询改写」的效果。
 
-    这一组不在命中率里 —— 它测的是**已知问题有多严重**：
-    追问本身不含可检索信息（「那病假呢」），检索用的是原始问题，
-    所以分数应该很低。先问一遍完整问题建立对照。
+    三组对照（这是本评测最有价值的部分）：
+
+        A 完整问题        直接用完整问题检索，作为天花板参照
+        B 追问·无改写     直接拿追问去检索 —— 就是**修复前**的行为
+        C 追问·有改写     走 /api/v1/chat（有历史、有改写）—— 修复后的行为
+
+    B 与 C 的差距就是 Query Rewrite 赚到的。B 用 /api/v1/search（无历史、
+    无改写），C 用 /api/v1/chat（完整链路），两者走的是不同的端点 ——
+    这正是要对比的：**检索用的是不是被补全过的问题**。
+
+    ⚠️ C 组会真的调用 LLM（改写 + 生成），有 token 成本。
+       只跑 3 个用例，成本可以忽略。
     """
     print()
     print("=" * 78)
-    print("4) 多轮指代（已知问题，单独看）")
+    print("4) 多轮指代 —— 查询改写前后对比")
     print("=" * 78)
     out = []
     for c in cases:
-        # 对照组：完整的问题
+        # ---- A: 完整问题（天花板）----
         full = await search(client, headers, c["context_question"], top_n)
         full_names = [h["filename"] for h in full["results"]]
         full_rank = rank_of(full_names, c["expect_doc"])
         full_score = full["results"][0]["score"] if full["results"] else None
 
-        # 实验组：指代式追问
-        fu = await search(client, headers, c["followup"], top_n)
-        fu_names = [h["filename"] for h in fu["results"]]
-        fu_rank = rank_of(fu_names, c["expect_doc"])
-        fu_score = fu["results"][0]["score"] if fu["results"] else None
+        # ---- B: 追问，不经改写 ----
+        raw = await search(client, headers, c["followup"], top_n)
+        raw_names = [h["filename"] for h in raw["results"]]
+        raw_rank = rank_of(raw_names, c["expect_doc"])
+        raw_score = raw["results"][0]["score"] if raw["results"] else None
+
+        # ---- C: 追问，走完整 chat（含改写）----
+        # 先问一轮建立上下文，再问追问
+        conv_id = None
+        rewritten = None
+        dst_score = None
+        dst_rank = None
+        answer = ""
+        try:
+            r1 = await client.post("/api/v1/chat", headers=headers,
+                                   json={"question": c["context_question"]})
+            conv_id = r1.json()["conversation_id"]
+            r2 = await client.post("/api/v1/chat", headers=headers,
+                                   json={"question": c["followup"],
+                                         "conversation_id": conv_id})
+            body = r2.json()
+            rewritten = body.get("search_query")
+            dst_score = body.get("top_score")
+            answer = body.get("answer", "")
+            names = [s["filename"] for s in body.get("sources", [])]
+            dst_rank = rank_of(names, c["expect_doc"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"   !! {c['id']} 的 chat 调用失败: {exc}")
 
         print()
         print(f"   【{c['id']}】期望来源：{c['expect_doc']}")
-        print(f"     完整问题 {c['context_question']!r}")
-        print(f"        命中={'第%d位' % full_rank if full_rank else '未命中'}  "
-              f"最高分={full_score:.6f}" if full_score is not None else "        无结果")
-        print(f"     指代追问 {c['followup']!r}")
-        print(f"        命中={'第%d位' % fu_rank if fu_rank else '未命中'}  "
-              f"最高分={fu_score:.6f}" if fu_score is not None else "        无结果")
-        if full_score and fu_score:
-            ratio = fu_score / full_score if full_score else 0
-            print(f"        追问分数只有完整问题的 {ratio:.1%}")
+        print(f"     A 完整问题 {c['context_question']!r}")
+        print(f"          分数={fmt(full_score)}  命中={pos(full_rank)}")
+        print(f"     B 追问·无改写 {c['followup']!r}")
+        print(f"          分数={fmt(raw_score)}  命中={pos(raw_rank)}")
+        print(f"     C 追问·有改写 -> {rewritten!r}")
+        print(f"          分数={fmt(dst_score)}  命中={pos(dst_rank)}")
+        if raw_score and dst_score:
+            print(f"          改写后分数是改写前的 {dst_score / raw_score:.1f} 倍")
+        if answer:
+            print(f"          回答：{answer.strip().splitlines()[0][:70]}")
 
         out.append({
             "id": c["id"], "expect": c["expect_doc"],
-            "full_question": c["context_question"], "full_rank": full_rank,
-            "full_score": full_score,
-            "followup": c["followup"], "followup_rank": fu_rank,
-            "followup_score": fu_score,
+            "full_question": c["context_question"],
+            "full_score": full_score, "full_rank": full_rank,
+            "followup": c["followup"],
+            "raw_score": raw_score, "raw_rank": raw_rank,
+            "rewritten_query": rewritten,
+            "rewritten_score": dst_score, "rewritten_rank": dst_rank,
         })
     return out
+
+
+def fmt(v) -> str:
+    return "None" if v is None else f"{v:.6f}"
+
+
+def pos(rank) -> str:
+    return f"第{rank}位" if rank else "❌未命中"
 
 
 async def main() -> int:

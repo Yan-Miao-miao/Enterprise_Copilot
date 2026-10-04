@@ -45,7 +45,7 @@ class ChatResponse(BaseModel):
     sources: list[SourceRef] = Field(
         default_factory=list, description="本次回答依据的文档片段"
     )
-    # 下面两个是排查用的元信息：答案不对时，先看检索有没有给对东西
+    # 下面几个是排查用的元信息：答案不对时，先看检索有没有给对东西
     retrieved: int = Field(..., description="实际送进 prompt 的参考资料条数")
     top_score: float | None = Field(
         None, description="检索结果的最高分。为 null 表示知识库为空"
@@ -53,6 +53,12 @@ class ChatResponse(BaseModel):
     refused: bool = Field(
         False,
         description="模型（或分数短路）判定「没有相关资料」。前端可据此换一种展示",
+    )
+    search_query: str = Field(
+        "",
+        description="实际用于检索的问题。多轮追问时它可能和用户原话不同 —— "
+                    "查询改写会把「那病假呢？」补全成完整问题。"
+                    "暴露出来是为了能验证改写有没有生效",
     )
 
 

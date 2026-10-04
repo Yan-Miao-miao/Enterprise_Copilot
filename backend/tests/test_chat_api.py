@@ -77,15 +77,41 @@ class FakeReranker:
 
 
 class FakeLLM:
-    def __init__(self, answer: str = "请假需提前一天提交申请。", *, fail: bool = False) -> None:
+    """按 system prompt 区分「查询改写」和「生成回答」两种调用。
+
+    为什么必须区分：改写和生成走的是同一个 LLMProvider。如果不区分，
+    改写会把"回答"当成"改写后的问题"，检索用的就不是真实会发生的输入了 ——
+    测试通过但测的不是真的。
+    """
+
+    REWRITE_MARK = "查询改写助手"
+
+    def __init__(self, answer: str = "请假需提前一天提交申请。", *,
+                 rewritten: str | None = None, fail: bool = False) -> None:
         self.answer = answer
+        # None 表示「原样返回问题」—— 模拟"问题已完整、无需改写"
+        self.rewritten = rewritten
         self.fail = fail
         self.calls: list[list[dict]] = []
+        self.rewrite_calls: list[list[dict]] = []
+
+    def _is_rewrite(self, messages: list[dict]) -> bool:
+        return any(
+            m.get("role") == "system" and self.REWRITE_MARK in (m.get("content") or "")
+            for m in messages
+        )
 
     async def chat(self, messages, *, temperature=None, max_tokens=None) -> str:
-        self.calls.append(messages)
         if self.fail:
             raise LLMError("上游挂了")
+        if self._is_rewrite(messages):
+            self.rewrite_calls.append(messages)
+            if self.rewritten is not None:
+                return self.rewritten
+            # 原样返回当前问题（从 user 消息里取）
+            user = next(m["content"] for m in messages if m["role"] == "user")
+            return user.split("【当前问题】")[-1].strip()
+        self.calls.append(messages)
         return self.answer
 
 
@@ -114,6 +140,105 @@ def fakes(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(chat_module, "get_reranker",
                         lambda: FakeReranker(DEFAULT_RERANK_SCORES))
     return {"llm": llm, "store": store}
+
+
+# ---------------------------------------------------------------------------
+# 查询改写
+# ---------------------------------------------------------------------------
+async def test_first_turn_does_not_rewrite(client: AsyncClient, fakes) -> None:
+    """第一轮不该触发改写。
+
+    没有历史可以依赖，改写不可能改善任何东西，只会白白多花一次调用。
+    这也让单轮问答的延迟完全不受这个功能影响。
+    """
+    h = await auth(client)
+
+    body = (await client.post(CHAT, json={"question": "请假要提前几天"}, headers=h)).json()
+
+    assert fakes["llm"].rewrite_calls == []
+    assert body["search_query"] == "请假要提前几天"
+
+
+async def test_followup_is_rewritten_for_retrieval(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, fakes
+) -> None:
+    """追问会被改写，且**改写结果用于检索**、原话用于展示。
+
+    这是 Query Rewrite 的核心：检索需要完整问题，用户看的要是自己说的话。
+    """
+    fakes["llm"].rewritten = "请假需要提前几天提交申请？"
+    h = await auth(client)
+    first = (await client.post(CHAT, json={"question": "请假流程是什么"}, headers=h)).json()
+
+    resp = await client.post(
+        CHAT, json={"question": "那要提前几天？",
+                    "conversation_id": first["conversation_id"]},
+        headers=h,
+    )
+    body = resp.json()
+
+    assert len(fakes["llm"].rewrite_calls) == 1, "第二轮应该触发一次改写"
+    assert body["search_query"] == "请假需要提前几天提交申请？"
+
+
+async def test_rewrite_does_not_leak_into_history(
+    client: AsyncClient, fakes, db_session: AsyncSession
+) -> None:
+    """历史里存的必须是**用户原话**，不是改写后的问题。
+
+    用户看到自己的提问被改写会很困惑；而且下一轮的历史又会被再次改写，
+    越滚越偏。
+    """
+    fakes["llm"].rewritten = "改写后的问题内容"
+    h = await auth(client)
+    first = (await client.post(CHAT, json={"question": "第一问"}, headers=h)).json()
+    await client.post(
+        CHAT, json={"question": "那它呢？", "conversation_id": first["conversation_id"]},
+        headers=h,
+    )
+
+    rows = list((await db_session.execute(
+        select(Message).where(Message.conversation_id == first["conversation_id"])
+        .order_by(Message.id)
+    )).scalars().all())
+
+    user_contents = [m.content for m in rows if m.role == "user"]
+    assert "那它呢？" in user_contents
+    assert "改写后的问题内容" not in user_contents
+
+
+async def test_rewrite_failure_does_not_break_chat(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """改写失败不能拖垮问答 —— 最坏是退化成「没有改写」。
+
+    这条是本功能最重要的约束。改写是锦上添花，不是必需环节。
+    """
+    class BrokenRewriterLLM(FakeLLM):
+        async def chat(self, messages, *, temperature=None, max_tokens=None) -> str:
+            if self._is_rewrite(messages):
+                raise LLMError("改写挂了")
+            return await super().chat(messages, temperature=temperature,
+                                      max_tokens=max_tokens)
+
+    llm = BrokenRewriterLLM(answer="正常回答")
+    monkeypatch.setattr(chat_module, "get_llm", lambda: llm)
+    monkeypatch.setattr(chat_module, "get_vector_store", lambda: FakeStore())
+    monkeypatch.setattr(chat_module, "get_embedder", lambda: FakeEmbedder())
+    monkeypatch.setattr(chat_module, "get_reranker",
+                        lambda: FakeReranker(DEFAULT_RERANK_SCORES))
+    h = await auth(client)
+    first = (await client.post(CHAT, json={"question": "第一问"}, headers=h)).json()
+
+    resp = await client.post(
+        CHAT, json={"question": "那第二问呢", "conversation_id": first["conversation_id"]},
+        headers=h,
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["answer"] == "正常回答"
+    # 改写失败 -> 退回原问题
+    assert resp.json()["search_query"] == "那第二问呢"
 
 
 async def auth(client: AsyncClient, username: str = "chatuser") -> dict[str, str]:
