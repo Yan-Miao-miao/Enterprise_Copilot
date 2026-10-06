@@ -10,6 +10,7 @@ from app.models.document import DocumentStatus
 from app.rag.chunker import build_chunks
 from app.rag.embedder import get_embedder
 from app.rag.parsers import parse_document
+from app.rag.sparse import get_sparse_encoder
 from app.rag.vector_store import get_vector_store
 from app.repositories.document_repository import DocumentRepository
 
@@ -42,7 +43,12 @@ async def process_document(document_id: int):
 
             store = get_vector_store()
             await store.delete_by_document(document_id)
-            await store.upsert(chunks, vectors, filename=doc.filename)
+            # 稀疏向量（混合检索里 BM25 的那一半）在本地算 —— 中文要先分词，
+            # 见 app/rag/sparse.py。和稠密向量一起写进去，检索时才能混合。
+            sparse_vectors = get_sparse_encoder().encode_many([c.text for c in chunks])
+            await store.upsert(
+                chunks, vectors, filename=doc.filename, sparse_vectors=sparse_vectors
+            )
 
             await repo.update_status(
                 document_id, 

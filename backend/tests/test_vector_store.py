@@ -118,7 +118,27 @@ async def test_ensure_collection_uses_configured_dimension(store: QdrantVectorSt
 
     info = await store._client.get_collection(store.collection_name)
 
-    assert info.config.params.vectors.size == settings.EMBEDDING_DIMENSION
+    # ⚠️ 现在是**命名向量**（dense / sparse 并存），所以 vectors 是个
+    #    dict 而不是单个 VectorParams —— 混合检索要求两者共存。
+    vectors = info.config.params.vectors
+    assert isinstance(vectors, dict), "应该是命名向量（dense + sparse）"
+    assert vectors["dense"].size == settings.EMBEDDING_DIMENSION
+
+
+async def test_ensure_collection_creates_sparse_field(store: QdrantVectorStore) -> None:
+    """collection 必须有稀疏向量字段 —— 混合检索的前提。
+
+    回归防护：老的 collection 只有稠密向量。实测 Qdrant **不支持**给已有的、
+    只有稠密的 collection 补稀疏字段
+    （ValueError: Vector sparse does not exist in the collection），
+    所以 ensure_collection 必须能识别旧结构并重建。
+    """
+    await store.ensure_collection()
+
+    info = await store._client.get_collection(store.collection_name)
+
+    sparse = info.config.params.sparse_vectors
+    assert sparse and "sparse" in sparse
 
 
 async def test_ensure_collection_failure_wraps_as_vector_store_error(
@@ -366,6 +386,192 @@ async def test_search_respects_limit(store: QdrantVectorStore) -> None:
     await _seed(store, 1, text="x" * 5000)
 
     assert len(await store.search(_vecs(store, 1)[0], limit=2)) == 2
+
+
+# ---------------------------------------------------------------------------
+# 混合检索
+# ---------------------------------------------------------------------------
+def _sparse(word_freq: dict[str, float]):
+    """构造一个稀疏向量（词 -> 词频），用 crc32 当索引，和线上一致。"""
+    import zlib
+
+    from qdrant_client import models as qm
+
+    return qm.SparseVector(
+        indices=[zlib.crc32(w.encode("utf-8")) for w in word_freq],
+        values=list(word_freq.values()),
+    )
+
+
+async def test_upsert_with_sparse_vectors(store: QdrantVectorStore) -> None:
+    """带稀疏向量的写入不应报错。"""
+    dim = store.dimension
+    chunks = build_chunks(1, "x" * 300, size=100, overlap=10)
+    vectors = [[1.0] + [0.0] * (dim - 1) for _ in chunks]
+    sparse = [_sparse({"年假": 1.0}) for _ in chunks]
+
+    await store.upsert(chunks, vectors, filename="a.md", sparse_vectors=sparse)
+
+    assert await _count(store) == len(chunks)
+
+
+async def test_sparse_vectors_length_mismatch_raises(store: QdrantVectorStore) -> None:
+    """稀疏向量条数不匹配必须报错。
+
+    不校验的话，稀疏向量会和错误的 chunk 绑在一起 ——
+    检索出来的是别人的内容，且完全不报错（和 embedding 批次错位同一类风险）。
+    """
+    chunks = build_chunks(1, "x" * 300, size=100, overlap=10)
+
+    with pytest.raises(ValueError, match="sparse_vectors"):
+        await store.upsert(
+            chunks, _vecs(store, len(chunks)), filename="a.md",
+            sparse_vectors=[_sparse({"年假": 1.0})],   # 少给了几条
+        )
+
+
+async def test_hybrid_finds_what_dense_misses(store: QdrantVectorStore) -> None:
+    """**混合检索的核心价值**：稠密漏掉的、靠关键词捞回来。
+
+    构造一个受控场景：
+        文档A 的稠密向量和查询**同向**（向量检索必然排第一）
+        文档B 的稠密向量和查询**正交**（向量检索几乎看不见它）
+        但「AX-2000」这个词只出现在文档B 里
+
+    ⚠️ 关键是把 limit 设得**远小于总点数**。
+        第一版 limit=20 而总点数只有 6 —— 纯稠密也会把文档B 一起返回
+        （只是分数接近 0），于是"混合检索捞回了它"这个断言变得毫无意义。
+        变异测试（把混合分支改成 `if False` 强制走纯稠密）没被抓到，
+        就是这个原因。现在文档A 有几十个 chunk，limit 只取 5，
+        纯稠密**不可能**把文档B 挤进来。
+
+    这就是为什么企业知识库需要 Hybrid Search：产品型号、内部编号这类词
+    向量模型没见过，会当成噪声；而它们恰恰是员工最常精确检索的东西。
+    """
+    dim = store.dimension
+    same_as_query = [1.0] + [0.0] * (dim - 1)
+    orthogonal = [0.0, 1.0] + [0.0] * (dim - 2)
+
+    # 文档A 造很多 chunk，把 limit 占满
+    chunks_a = build_chunks(1, "休假制度的说明" * 300, size=100, overlap=10)
+    chunks_b = build_chunks(2, "AX-2000 设备保修期为三年" * 30, size=100, overlap=10)
+    assert len(chunks_a) > 5, "文档A 要有足够多的 chunk 才能占满 limit"
+
+    await store.upsert(
+        chunks_a, [same_as_query] * len(chunks_a), filename="制度.md",
+        sparse_vectors=[_sparse({"休假": 1.0, "制度": 1.0}) for _ in chunks_a],
+    )
+    await store.upsert(
+        chunks_b, [orthogonal] * len(chunks_b), filename="设备手册.md",
+        sparse_vectors=[_sparse({"AX-2000": 1.0}) for _ in chunks_b],
+    )
+
+    limit = 5
+
+    # --- 纯稠密：文档A 占满全部名额 ---
+    dense_only = await store.search(same_as_query, limit=limit)
+    dense_ids = {h.payload["document_id"] for h in dense_only}
+
+    # --- 混合：查询向量仍指向文档A，但关键词是文档B 的型号 ---
+    hybrid = await store.search(
+        same_as_query, limit=limit, sparse_vector=_sparse({"AX-2000": 1.0})
+    )
+    hybrid_ids = {h.payload["document_id"] for h in hybrid}
+
+    assert dense_ids == {1}, f"纯稠密不该找到文档B，实际 {dense_ids}"
+    assert 2 in hybrid_ids, (
+        "混合检索应该把文档B 捞进来 —— 它只靠关键词那一路才找得到"
+    )
+
+
+async def test_hybrid_requires_sparse_data_in_index(store: QdrantVectorStore) -> None:
+    """写入时没存稀疏向量的话，混合检索也捞不到东西。
+
+    这条和上一条配合，钉住"写入"和"检索"两端：
+        - 只改检索端（永远走稠密）-> 上一条失败
+        - 只改写入端（不写稀疏）  -> 这条失败
+    """
+    dim = store.dimension
+    same_as_query = [1.0] + [0.0] * (dim - 1)
+    orthogonal = [0.0, 1.0] + [0.0] * (dim - 2)
+
+    chunks_a = build_chunks(1, "休假制度的说明" * 300, size=100, overlap=10)
+    chunks_b = build_chunks(2, "AX-2000 设备保修期为三年" * 30, size=100, overlap=10)
+
+    await store.upsert(chunks_a, [same_as_query] * len(chunks_a), filename="制度.md")
+    # ⚠️ 故意**不传** sparse_vectors —— 模拟写入端丢失稀疏向量
+    await store.upsert(chunks_b, [orthogonal] * len(chunks_b), filename="设备手册.md")
+
+    hybrid = await store.search(
+        same_as_query, limit=5, sparse_vector=_sparse({"AX-2000": 1.0})
+    )
+
+    assert {h.payload["document_id"] for h in hybrid} == {1}, (
+        "没有稀疏数据时，关键词那一路应该是空的"
+    )
+
+
+async def test_hybrid_falls_back_to_dense_without_sparse(store: QdrantVectorStore) -> None:
+    """不传稀疏向量时退回纯稠密 —— 这是一条真实的降级路径。
+
+    编码器出问题、或旧 collection 还没重建时，检索仍然可用，
+    只是退化成纯语义检索。
+    """
+    chunks = build_chunks(1, "x" * 300, size=100, overlap=10)
+    await store.upsert(chunks, [[1.0] + [0.0] * (store.dimension - 1)] * len(chunks),
+                       filename="a.md")
+
+    hits = await store.search([1.0] + [0.0] * (store.dimension - 1), limit=3,
+                              sparse_vector=None)
+
+    assert hits
+
+
+async def test_hybrid_with_empty_sparse_vector_falls_back(
+    store: QdrantVectorStore
+) -> None:
+    """空稀疏向量（全是停用词的查询）也要退回纯稠密，不能报错。"""
+    from qdrant_client import models as qm
+
+    chunks = build_chunks(1, "x" * 300, size=100, overlap=10)
+    await store.upsert(chunks, [[1.0] + [0.0] * (store.dimension - 1)] * len(chunks),
+                       filename="a.md")
+
+    hits = await store.search(
+        [1.0] + [0.0] * (store.dimension - 1), limit=3,
+        sparse_vector=qm.SparseVector(indices=[], values=[]),
+    )
+
+    assert hits
+
+
+async def test_old_dense_only_collection_is_rebuilt(
+    store: QdrantVectorStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧结构（只有稠密）的 collection 要被识别并重建。
+
+    回归防护：实测 Qdrant **不支持**给已有的、只有稠密向量的 collection
+    补一个稀疏字段：
+        ValueError: Vector sparse does not exist in the collection
+    所以 ensure_collection 必须先探测结构、发现不一致就删掉重建。
+    不重建的话，所有写入都会失败 —— 而且报错发生在很远的地方。
+    """
+    # 手工造一个"旧结构"：只有稠密，没有稀疏
+    from qdrant_client.models import Distance as _Distance
+    from qdrant_client.models import VectorParams as _VectorParams
+
+    await store._client.create_collection(
+        collection_name=store.collection_name,
+        vectors_config=_VectorParams(size=store.dimension, distance=_Distance.COSINE),
+    )
+    store._ensured = False
+    store._sparse_ready = False
+
+    await store.ensure_collection()
+
+    info = await store._client.get_collection(store.collection_name)
+    assert info.config.params.sparse_vectors, "应该已经被重建成带稀疏字段的结构"
+    assert store._sparse_ready is True
 
 
 # ---------------------------------------------------------------------------

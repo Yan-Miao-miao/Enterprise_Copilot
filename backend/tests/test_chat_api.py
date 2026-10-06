@@ -51,7 +51,7 @@ class FakeStore:
     def __init__(self, hits: list[ScoredPayload] | None = None) -> None:
         self.hits = hits if hits is not None else DEFAULT_HITS
 
-    async def search(self, vector, limit):
+    async def search(self, vector, limit, *, sparse_vector=None):
         return self.hits[:limit]
 
 

@@ -27,6 +27,7 @@ from app.rag.llm import get_llm
 from app.rag.prompt import REFUSAL_TEXT, is_refusal
 from app.rag.query_rewriter import LLMQueryRewriter
 from app.rag.retriever import Retriever
+from app.rag.sparse import get_sparse_encoder
 from app.rag.sse import (
     SSE_HEADERS,
     delta_event,
@@ -65,6 +66,7 @@ def _build_service(db: AsyncSession) -> ChatService:
             store=get_vector_store(),
             embedder=get_embedder(),
             reranker=get_reranker(),
+            sparse_encoder=get_sparse_encoder(),
         ),
         llm=llm,
         # 改写复用同一个 LLM —— 不需要为它单独配一套凭据

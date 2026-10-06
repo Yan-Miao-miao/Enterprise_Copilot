@@ -71,8 +71,11 @@ class FakeStore:
         if self.events is not None:
             self.events.append("delete")
 
-    async def upsert(self, chunks, vectors, *, filename: str) -> None:
+    async def upsert(self, chunks, vectors, *, filename: str,
+                     sparse_vectors=None) -> None:
         self.calls.append(("upsert", len(chunks)))
+        # 记下稀疏向量有没有一起写进去 —— 混合检索靠它
+        self.sparse_vectors = sparse_vectors
         if self.events is not None:
             self.events.append("upsert")
         if self.fail_on_upsert:

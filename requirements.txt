@@ -40,6 +40,13 @@ python-docx==1.2.0
 # 这个报错发生在 import 阶段，不是运行时 —— 很容易被当成 import 顺序问题排查。
 python-multipart==0.0.32
 
+# --- 中文分词（Sprint 3 混合检索用）---
+# 混合检索里 BM25 那一半需要"词"，而中文没有空格，必须先分词。
+# 选 jieba 而非 HanLP/pkuseg：纯 Python、无预训练模型、装完即用；
+# 代价是领域词会切错（实测「年假」会被切成「年」+「假」），
+# 所以配了一份 userdict.txt 补领域词，见 app/rag/sparse.py。
+jieba==0.42.1
+
 # --- 测试 ---
 pytest==8.3.4
 pytest-asyncio==0.25.0

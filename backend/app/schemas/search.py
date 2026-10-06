@@ -13,6 +13,11 @@ class SearchRequest(BaseModel):
         True,
         description="是否重排序。传 false 可对比「纯向量」与「加重排」的结果差异",
     )
+    hybrid: bool = Field(
+        True,
+        description="是否启用混合检索（稠密语义 + 稀疏关键词，RRF 融合）。"
+                    "传 false 就是纯语义检索 —— 用于对比 Hybrid Search 有没有用",
+    )
     top_n: int | None = Field(
         None, ge=1, le=50,
         description="重排后保留条数。不传则用服务端默认（RERANK_TOP_N）",

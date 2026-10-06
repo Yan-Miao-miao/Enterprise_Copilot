@@ -41,10 +41,14 @@ class FakeEmbedder:
 class FakeStore:
     def __init__(self, hits: list[ScoredPayload] | None = None) -> None:
         self.hits = hits or []
-        self.calls: list[tuple[list[float], int]] = []
+        self.calls: list[dict] = []
 
-    async def search(self, vector: list[float], limit: int) -> list[ScoredPayload]:
-        self.calls.append((vector, limit))
+    async def search(
+        self, vector: list[float], limit: int, *, sparse_vector=None
+    ) -> list[ScoredPayload]:
+        # 记下 sparse_vector 是不是传了 —— 混合检索的开关靠它
+        self.calls.append({"vector": vector, "limit": limit,
+                           "sparse_vector": sparse_vector})
         return self.hits[:limit]
 
 
@@ -141,7 +145,7 @@ async def test_embeds_the_query() -> None:
     await retriever.retrieve("请假要提前几天")
 
     assert emb.queries == ["请假要提前几天"]
-    assert store.calls[0][0] == [0.1] * 8, "传给 store 的必须是 embedding 的结果"
+    assert store.calls[0]["vector"] == [0.1] * 8, "传给 store 的必须是 embedding 的结果"
 
 
 async def test_query_is_stripped_before_embedding() -> None:
@@ -198,7 +202,7 @@ async def test_top_k_is_forwarded() -> None:
 
     await retriever.retrieve("x", top_k=7)
 
-    assert store.calls[0][1] == 7
+    assert store.calls[0]["limit"] == 7
 
 
 async def test_default_top_k_comes_from_settings() -> None:
@@ -206,7 +210,7 @@ async def test_default_top_k_comes_from_settings() -> None:
 
     await retriever.retrieve("x")
 
-    assert store.calls[0][1] == settings.RETRIEVAL_TOP_K
+    assert store.calls[0]["limit"] == settings.RETRIEVAL_TOP_K
 
 
 async def test_top_k_zero_is_respected_not_treated_as_unset() -> None:
@@ -218,7 +222,7 @@ async def test_top_k_zero_is_respected_not_treated_as_unset() -> None:
 
     await retriever.retrieve("x", top_k=0)
 
-    assert store.calls[0][1] == 0
+    assert store.calls[0]["limit"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -466,3 +470,92 @@ async def test_vector_score_equals_score_without_rerank() -> None:
     got = await retriever.retrieve("q", rerank=False)
 
     assert all(c.vector_score == c.score for c in got)
+
+
+# ---------------------------------------------------------------------------
+# 混合检索开关
+# ---------------------------------------------------------------------------
+class FakeSparseEncoder:
+    def __init__(self) -> None:
+        self.encoded: list[str] = []
+
+    def encode(self, text: str):
+        from qdrant_client import models as qm
+
+        self.encoded.append(text)
+        return qm.SparseVector(indices=[1, 2], values=[1.0, 1.0])
+
+    def encode_many(self, texts):
+        return [self.encode(t) for t in texts]
+
+
+def make_with_sparse(hits=None, reranker=None, sparse_encoder=None):
+    store = FakeStore(hits)
+    emb = FakeEmbedder()
+    return (
+        Retriever(store=store, embedder=emb, reranker=reranker,
+                  sparse_encoder=sparse_encoder),
+        store, emb,
+    )
+
+
+async def test_hybrid_passes_sparse_vector_to_store() -> None:
+    """开启混合检索时，稀疏向量要传给向量库。"""
+    enc = FakeSparseEncoder()
+    retriever, store, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
+
+    await retriever.retrieve("年假有几天", hybrid=True)
+
+    assert store.calls[0]["sparse_vector"] is not None
+    assert enc.encoded == ["年假有几天"]
+
+
+async def test_hybrid_disabled_passes_none() -> None:
+    """hybrid=False 时不传稀疏向量 —— 这是对比实验的开关。
+
+    同一个查询跑两次（开/关），就能看出 Hybrid Search 到底有没有用。
+    """
+    enc = FakeSparseEncoder()
+    retriever, store, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
+
+    await retriever.retrieve("年假有几天", hybrid=False)
+
+    assert store.calls[0]["sparse_vector"] is None
+    assert enc.encoded == [], "关了就不该浪费一次编码"
+
+
+async def test_no_sparse_encoder_falls_back_to_dense() -> None:
+    """没注入稀疏编码器时退化成纯向量检索，不报错。
+
+    这让测试和对比实验不必依赖 jieba。
+    """
+    retriever, store, _ = make_with_sparse(_three_hits(), sparse_encoder=None)
+
+    got = await retriever.retrieve("q", hybrid=True)
+
+    assert store.calls[0]["sparse_vector"] is None
+    assert len(got) == 3
+
+
+async def test_sparse_encoder_uses_normalized_query() -> None:
+    """稀疏编码用的是 strip 之后的查询，和稠密那边保持一致。
+
+    两边用了不同的文本，融合出来的结果就不可解释了。
+    """
+    enc = FakeSparseEncoder()
+    retriever, _, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
+
+    await retriever.retrieve("  年假有几天  ")
+
+    assert enc.encoded == ["年假有几天"]
+
+
+async def test_sparse_encoder_not_called_for_empty_query() -> None:
+    """空查询在编码之前就被拦下 —— 不该走到任何编码器。"""
+    enc = FakeSparseEncoder()
+    retriever, _, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
+
+    with pytest.raises(InvalidQueryError):
+        await retriever.retrieve("   ")
+
+    assert enc.encoded == []

@@ -18,6 +18,7 @@ from app.models.user import User
 from app.rag.embedder import get_embedder
 from app.rag.reranker import get_reranker
 from app.rag.retriever import Retriever
+from app.rag.sparse import get_sparse_encoder
 from app.rag.vector_store import get_vector_store
 from app.schemas.search import SearchHit, SearchRequest, SearchResponse
 
@@ -33,12 +34,14 @@ async def search_knowledge(
         store=get_vector_store(),
         embedder=get_embedder(),
         reranker=get_reranker(),
+        sparse_encoder=get_sparse_encoder(),
     )
     chunks = await retriever.retrieve(
         payload.query,
         top_k=payload.top_k,
         rerank=payload.rerank,
         top_n=payload.top_n,
+        hybrid=payload.hybrid,
     )
 
     hits = [

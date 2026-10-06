@@ -20,6 +20,7 @@ from app.core.exceptions import AppError
 from app.core.logging import get_logger
 from app.rag.embedder import EmbeddingProvider
 from app.rag.reranker import Reranker
+from app.rag.sparse import SparseEncoder
 from app.rag.vector_store import VectorStore
 
 logger = get_logger(__name__)
@@ -77,10 +78,14 @@ class Retriever:
         store: VectorStore,
         embedder: EmbeddingProvider,
         reranker: Reranker | None = None,
+        sparse_encoder: SparseEncoder | None = None,
     ) -> None:
         self.store = store
         self.embedder = embedder
         self.reranker = reranker
+        # 传了稀疏编码器才能做混合检索；传 None 就退化成纯向量检索
+        # （也让测试和对比实验不必依赖 jieba）。
+        self.sparse_encoder = sparse_encoder
 
     async def retrieve(
         self,
@@ -89,6 +94,7 @@ class Retriever:
         top_k: int | None = None,
         rerank: bool = True,
         top_n: int | None = None,
+        hybrid: bool = True,
     ) -> list[RetrievedChunk]:
         """检索与 query 最相关的文档片段，按相关度降序。
 
@@ -99,6 +105,8 @@ class Retriever:
                     想让调用方"默认拿到好结果"；要对比原始向量结果时
                     显式传 False。
             top_n: 重排后保留条数，默认 settings.RERANK_TOP_N。
+            hybrid: 是否启用混合检索（稠密 + 稀疏 RRF 融合）。
+                    传 False 就是纯语义检索 —— 用于对比实验。
 
         Raises:
             InvalidQueryError: query 为空或纯空白。
@@ -113,8 +121,16 @@ class Retriever:
 
         vector = await self.embedder.embed_query(normalized)
 
+        # 混合检索的"关键词"那一路：同样的查询文本再算一个稀疏向量，
+        # 由 Qdrant 用 RRF 和稠密结果融合。见 app/rag/sparse.py。
+        sparse_vector = (
+            self.sparse_encoder.encode(normalized)
+            if self.sparse_encoder is not None and hybrid
+            else None
+        )
+
         k = top_k if top_k is not None else settings.RETRIEVAL_TOP_K
-        hits = await self.store.search(vector, limit=k)
+        hits = await self.store.search(vector, limit=k, sparse_vector=sparse_vector)
 
         candidates: list[RetrievedChunk] = []
         for hit in hits:
