@@ -62,6 +62,66 @@ class RetrievedChunk:
     vector_score: float | None = None
 
 
+def source_refs(chunks: list[RetrievedChunk]) -> list[dict]:
+    """把检索结果转成**引用来源快照**（落库 / 返回给前端用）。
+
+    ⚠️ 这个 dict 的形状是**前后端契约的一部分**，所以必须只有一处实现：
+        `Message.sources`（落库）、`ChatResponse.sources`（接口）、
+        Agent 工具的 sources（Sprint 4）全部走它。
+        Sprint 3 在 chat_service 里手写过两次，Sprint 4 的工具层本来是第三处 ——
+        三份复制粘贴的形状迟早会漂移，而漂移的表现是
+        「前端渲染引用时对时错」，不报错、极难定位。
+        （项目已经因为「同一逻辑两处实现」吃过一次亏：认证失败原因泄露。）
+
+    为什么带 text（原文快照）而不只存 document_id：
+        向量库里的 chunk 会随文档重新处理而变化（重新切分后 chunk_index
+        对应的内容可能不同），甚至文档被删掉。只存 id 的话，
+        历史记录会被后来的变更篡改 —— 见 Sprint 3 决策 ④。
+    """
+    return [
+        {
+            "document_id": c.document_id,
+            "chunk_index": c.chunk_index,
+            "filename": c.filename,
+            "score": c.score,
+            "text": c.text,
+        }
+        for c in chunks
+    ]
+
+
+def dedupe_source_refs(refs: list[dict]) -> list[dict]:
+    """对**一个平铺的**引用列表去重。
+
+    去重键是 `(document_id, chunk_index)` —— 它唯一标识一个 chunk：
+        point id 是 uuid5(doc:ID:chunk:I)，同一 chunk 必然同键；
+        不同文档的相同 chunk_index 不会被误合并。
+
+    同一 chunk 出现多次时**保留最高分**：
+        两次检索用的 query 可能不同（其中一次是改写后的），
+        分数高的那次说明它在更贴切的问法下被认可 —— 这比"第一次的分数"有用。
+
+    ⚠️ 顺序保持**首次出现的顺序**（dict 保序，且替换值时不会改变键的位置）：
+       调用方（prompt 组装）依赖这个顺序做 [1][2] 编号。
+       重排会让编号和模型看到的内容对不上，引用就错位了。
+    """
+    merged: dict[tuple, dict] = {}
+    for ref in refs:
+        key = (ref.get("document_id"), ref.get("chunk_index"))
+        current = merged.get(key)
+        if current is None or (ref.get("score") or 0.0) > (current.get("score") or 0.0):
+            merged[key] = ref
+    return list(merged.values())
+
+
+def merge_source_refs(source_lists: list[list[dict]]) -> list[dict]:
+    """把多次检索的引用来源合并去重（Agent 一次问答可能调多次 Knowledge 工具）。
+
+    就是"先拼平、再去重"，单独一个函数是为了让调用方读起来是它的本意。
+    """
+    return dedupe_source_refs([ref for refs in source_lists for ref in refs])
+
+
 class Retriever:
     """封装「问题 -> 向量化 -> 召回 ->（可选）重排 -> 强类型结果」。
 
@@ -91,15 +151,19 @@ class Retriever:
         self,
         query: str,
         *,
+        project_id: int,
         top_k: int | None = None,
         rerank: bool = True,
         top_n: int | None = None,
         hybrid: bool = True,
     ) -> list[RetrievedChunk]:
-        """检索与 query 最相关的文档片段，按相关度降序。
+        """在**指定项目内**检索与 query 最相关的文档片段，按相关度降序。
 
         Args:
             query: 用户问题。
+            project_id: **必填**，检索范围限定在这个项目内。
+                没有默认值是有意的：漏传直接 TypeError，
+                而不是悄悄搜到别人的内容（见 VectorStore.search 的说明）。
             top_k: 粗排召回条数，默认 settings.RETRIEVAL_TOP_K。
             rerank: 是否执行重排。默认 True —— 重排能显著提升精度，
                     想让调用方"默认拿到好结果"；要对比原始向量结果时
@@ -130,7 +194,9 @@ class Retriever:
         )
 
         k = top_k if top_k is not None else settings.RETRIEVAL_TOP_K
-        hits = await self.store.search(vector, limit=k, sparse_vector=sparse_vector)
+        hits = await self.store.search(
+            vector, limit=k, project_id=project_id, sparse_vector=sparse_vector
+        )
 
         candidates: list[RetrievedChunk] = []
         for hit in hits:
@@ -168,6 +234,7 @@ class Retriever:
             "召回完成",
             query_len=len(normalized),
             top_k=k,
+            project_id=project_id,
             hits=len(candidates),
         )
 

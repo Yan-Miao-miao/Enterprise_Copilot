@@ -118,30 +118,45 @@ async def test_refresh_does_not_leak_password(client: AsyncClient) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 不 rotation：当前版本的有意取舍
+# rotation：Sprint 5 Step 5.3b 起的行为
+#
+# ⚠️ 这两条是**故意改掉**的，不是意外失败（原 docstring 里就写明了
+#    "Sprint 5 引入 Redis 黑名单后应故意改掉它"）。
+#    Redis 打开时的 rotation / 重放 / 家族吊销行为见 test_auth_rotation.py。
 # ---------------------------------------------------------------------------
-async def test_refresh_response_has_no_refresh_token(client: AsyncClient) -> None:
-    """刷新响应只给新 access token，不返回 refresh_token。
+async def test_refresh_returns_a_new_refresh_token(client: AsyncClient) -> None:
+    """刷新响应必须带上**新的** refresh token。
 
-    原因：无服务端状态时「换发新 refresh token」并不更安全 ——
-    旧的无法作废，攻击者偷到旧 token 照样能用到 7 天后过期。
-    真正的 rotation 需要记录已用 token 并在检测到重放时吊销整个家族，
-    那需要 Redis（Sprint 5）。所以这里刻意不做，而不是漏了。
+    ⚠️ Sprint 5 之前这里断言的是"**不**返回 refresh_token"，那是有意的取舍：
+       无服务端状态时换发新的并不更安全（旧的无法作废）。
+
+       Step 5.3b 引入 Redis 后前提变了：
+       这次刷新会把**用过的那个** refresh 拉黑，所以必须回传新的 ——
+       否则客户端第一次刷新后就再也没有可用凭证了。
     """
     tokens = await _register_and_login(client, "no_rotation")
 
     resp = await client.post(REFRESH_URL, json={"refresh_token": tokens["refresh_token"]})
 
     assert resp.status_code == 200
-    assert "refresh_token" not in resp.json()
+    body = resp.json()
+    assert "refresh_token" in body
+    assert body["refresh_token"] != tokens["refresh_token"], "必须是新的，不能原样返回旧的"
 
 
-async def test_same_refresh_token_can_be_reused(client: AsyncClient) -> None:
-    """锁定「不 rotation」的行为：同一 refresh token 可重复换发。
+async def test_same_refresh_token_can_be_reused_when_redis_disabled(
+    client: AsyncClient,
+) -> None:
+    """⚠️ 这是**降级行为**，不是设计目标。
 
-    这是上面那条取舍的直接后果。将来 Sprint 5 引入 Redis 黑名单后，
-    这个测试应该被**故意改掉**（而不是意外失败），届时请连同上面的
-    docstring 一起更新。
+    `REDIS_ENABLED=False`（默认）时黑名单写不进去，所以吊销完全不生效，
+    同一个 refresh token 可以重复使用 —— **测试默认跑在这个模式下**。
+
+    Redis 打开时正确行为是"第二次使用 -> 401 并且吊销整个家族"
+    （见 `test_auth_rotation.py::test_replayed_refresh_token_revokes_the_whole_family`）。
+
+    生产环境靠 `config.validate_for_startup` 拦住"prod 且未启用 Redis"，
+    所以这个降级只存在于本地/测试环境。
     """
     tokens = await _register_and_login(client, "reuse_refresh")
     refresh_token = tokens["refresh_token"]

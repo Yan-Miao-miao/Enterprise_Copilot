@@ -27,12 +27,19 @@ from app.core.config import settings
 from app.core.exceptions import VectorStoreError
 from app.rag.chunker import Chunk, build_chunks
 from app.rag.vector_store import (
+    PROJECT_FIELD,
     QdrantVectorStore,
     ScoredPayload,
     VectorStore,
     close_vector_store,
     get_vector_store,
 )
+
+
+# 测试里用的项目 id。⚠️ 故意不是 1 —— 见 test_retriever.py 里的同一条说明。
+PROJECT_ID = 42
+# 第二个项目：用来验证「跨项目搜不到」，这是本文件最重要的新断言。
+OTHER_PROJECT_ID = 77
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +66,8 @@ def _vecs(store: QdrantVectorStore, n: int, value: float = 0.1) -> list[list[flo
 async def _seed(store: QdrantVectorStore, document_id: int, text: str = "x" * 1300,
                 filename: str = "a.pdf", value: float = 0.1) -> list[Chunk]:
     chunks = build_chunks(document_id, text, size=500, overlap=50)
-    await store.upsert(chunks, _vecs(store, len(chunks), value), filename=filename)
+    await store.upsert(chunks, _vecs(store, len(chunks), value),
+                      project_id=PROJECT_ID, filename=filename)
     return chunks
 
 
@@ -193,7 +201,7 @@ async def test_upsert_is_idempotent_by_chunk(store: QdrantVectorStore) -> None:
     chunks = await _seed(store, 1)
     first = await _count(store)
 
-    await store.upsert(chunks, _vecs(store, len(chunks), 0.9), filename="a.pdf")
+    await store.upsert(chunks, _vecs(store, len(chunks), 0.9), project_id=PROJECT_ID, filename="a.pdf")
 
     assert await _count(store) == first, "重复 upsert 产生了额外点位"
 
@@ -202,9 +210,9 @@ async def test_upsert_updates_payload_on_overwrite(store: QdrantVectorStore) -> 
     """覆盖时应更新 payload（例如文件名改了）。"""
     chunks = await _seed(store, 1, filename="旧名.pdf")
 
-    await store.upsert(chunks, _vecs(store, len(chunks)), filename="新名.pdf")
+    await store.upsert(chunks, _vecs(store, len(chunks)), project_id=PROJECT_ID, filename="新名.pdf")
 
-    hits = await store.search(_vecs(store, 1)[0], limit=1)
+    hits = await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=1)
     assert hits[0].payload["filename"] == "新名.pdf"
 
 
@@ -215,18 +223,22 @@ async def test_upsert_payload_has_all_fields(store: QdrantVectorStore) -> None:
     """
     chunks = await _seed(store, 7, text="z" * 700, filename="手册.pdf")
 
-    hits = await store.search(_vecs(store, 1)[0], limit=len(chunks))
+    hits = await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=len(chunks))
 
     assert hits
     for hit in hits:
-        assert set(hit.payload) >= {"document_id", "chunk_index", "text", "filename"}
+        assert set(hit.payload) >= {
+            "document_id", "chunk_index", "text", "filename", PROJECT_FIELD,
+        }
         assert hit.payload["document_id"] == 7
         assert hit.payload["filename"] == "手册.pdf"
+        # 项目归属必须真的写进去 —— 漏了的话这条向量永远检索不到
+        assert hit.payload[PROJECT_FIELD] == PROJECT_ID
     assert {h.payload["chunk_index"] for h in hits} == {c.index for c in chunks}
 
 
 async def test_upsert_with_empty_list_is_noop(store: QdrantVectorStore) -> None:
-    await store.upsert([], [], filename="a.pdf")
+    await store.upsert([], [], project_id=PROJECT_ID, filename="a.pdf")
 
     assert await store._client.collection_exists(store.collection_name) is False
 
@@ -235,7 +247,7 @@ async def test_upsert_length_mismatch_raises(store: QdrantVectorStore) -> None:
     chunks = build_chunks(1, "x" * 1300, size=500, overlap=50)
 
     with pytest.raises(ValueError, match="不匹配"):
-        await store.upsert(chunks, _vecs(store, 1), filename="a.pdf")
+        await store.upsert(chunks, _vecs(store, 1), project_id=PROJECT_ID, filename="a.pdf")
 
 
 async def test_upsert_filename_is_keyword_only(store: QdrantVectorStore) -> None:
@@ -257,7 +269,7 @@ async def test_upsert_point_id_is_deterministic_uuid(store: QdrantVectorStore) -
         ValueError: Point id 1_0 is not a valid UUID
     """
     chunk = Chunk(document_id=3, index=5, text="hello")
-    await store.upsert([chunk], _vecs(store, 1), filename="a.pdf")
+    await store.upsert([chunk], _vecs(store, 1), project_id=PROJECT_ID, filename="a.pdf")
 
     expected = str(uuid5(NAMESPACE_URL, "doc:3:chunk:5"))
     found = await store._client.retrieve(store.collection_name, ids=[expected])
@@ -284,7 +296,7 @@ async def test_delete_leaves_other_documents_intact(store: QdrantVectorStore) ->
 
     await store.delete_by_document(1)
 
-    hits = await store.search(_vecs(store, 1, 0.3)[0], limit=10)
+    hits = await store.search(_vecs(store, 1, 0.3)[0], project_id=PROJECT_ID, limit=10)
     assert hits
     assert {h.payload["document_id"] for h in hits} == {2}
 
@@ -314,13 +326,13 @@ async def test_delete_missing_document_is_safe(store: QdrantVectorStore) -> None
 # search
 # ---------------------------------------------------------------------------
 async def test_search_on_missing_collection_returns_empty(store: QdrantVectorStore) -> None:
-    assert await store.search(_vecs(store, 1)[0], limit=5) == []
+    assert await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=5) == []
 
 
 async def test_search_returns_payloads(store: QdrantVectorStore) -> None:
     await _seed(store, 1, filename="a.pdf")
 
-    hits = await store.search(_vecs(store, 1)[0], limit=3)
+    hits = await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=3)
 
     assert hits
     assert all(isinstance(h, ScoredPayload) for h in hits)
@@ -338,7 +350,7 @@ async def test_search_returns_score(store: QdrantVectorStore) -> None:
     """
     await _seed(store, 1)
 
-    hits = await store.search(_vecs(store, 1)[0], limit=1)
+    hits = await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=1)
 
     assert isinstance(hits[0].score, float)
 
@@ -347,7 +359,7 @@ async def test_search_scores_are_ordered_desc(store: QdrantVectorStore) -> None:
     """检索结果按分数降序 —— 调用方（Retriever）直接依赖这个顺序。"""
     await _seed(store, 1, text="x" * 3000)
 
-    hits = await store.search(_vecs(store, 1)[0], limit=5)
+    hits = await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=5)
 
     scores = [h.score for h in hits]
     assert scores == sorted(scores, reverse=True)
@@ -365,10 +377,10 @@ async def test_search_score_is_high_for_identical_vector(store: QdrantVectorStor
 
     chunks1 = build_chunks(1, "x" * 300, size=100, overlap=10)
     chunks2 = build_chunks(2, "y" * 300, size=100, overlap=10)
-    await store.upsert(chunks1, [v1] * len(chunks1), filename="a.txt")
-    await store.upsert(chunks2, [v2] * len(chunks2), filename="b.txt")
+    await store.upsert(chunks1, [v1] * len(chunks1), project_id=PROJECT_ID, filename="a.txt")
+    await store.upsert(chunks2, [v2] * len(chunks2), project_id=PROJECT_ID, filename="b.txt")
 
-    hits = await store.search(v1, limit=20)
+    hits = await store.search(v1, project_id=PROJECT_ID, limit=20)
 
     doc1 = [h for h in hits if h.payload["document_id"] == 1]
     doc2 = [h for h in hits if h.payload["document_id"] == 2]
@@ -385,7 +397,7 @@ async def test_search_score_is_high_for_identical_vector(store: QdrantVectorStor
 async def test_search_respects_limit(store: QdrantVectorStore) -> None:
     await _seed(store, 1, text="x" * 5000)
 
-    assert len(await store.search(_vecs(store, 1)[0], limit=2)) == 2
+    assert len(await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=2)) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -410,7 +422,7 @@ async def test_upsert_with_sparse_vectors(store: QdrantVectorStore) -> None:
     vectors = [[1.0] + [0.0] * (dim - 1) for _ in chunks]
     sparse = [_sparse({"年假": 1.0}) for _ in chunks]
 
-    await store.upsert(chunks, vectors, filename="a.md", sparse_vectors=sparse)
+    await store.upsert(chunks, vectors, project_id=PROJECT_ID, filename="a.md", sparse_vectors=sparse)
 
     assert await _count(store) == len(chunks)
 
@@ -425,7 +437,8 @@ async def test_sparse_vectors_length_mismatch_raises(store: QdrantVectorStore) -
 
     with pytest.raises(ValueError, match="sparse_vectors"):
         await store.upsert(
-            chunks, _vecs(store, len(chunks)), filename="a.md",
+            chunks, _vecs(store, len(chunks)),
+            project_id=PROJECT_ID, filename="a.md",
             sparse_vectors=[_sparse({"年假": 1.0})],   # 少给了几条
         )
 
@@ -458,23 +471,26 @@ async def test_hybrid_finds_what_dense_misses(store: QdrantVectorStore) -> None:
     assert len(chunks_a) > 5, "文档A 要有足够多的 chunk 才能占满 limit"
 
     await store.upsert(
-        chunks_a, [same_as_query] * len(chunks_a), filename="制度.md",
+        chunks_a, [same_as_query] * len(chunks_a),
+        project_id=PROJECT_ID, filename="制度.md",
         sparse_vectors=[_sparse({"休假": 1.0, "制度": 1.0}) for _ in chunks_a],
     )
     await store.upsert(
-        chunks_b, [orthogonal] * len(chunks_b), filename="设备手册.md",
+        chunks_b, [orthogonal] * len(chunks_b),
+        project_id=PROJECT_ID, filename="设备手册.md",
         sparse_vectors=[_sparse({"AX-2000": 1.0}) for _ in chunks_b],
     )
 
     limit = 5
 
     # --- 纯稠密：文档A 占满全部名额 ---
-    dense_only = await store.search(same_as_query, limit=limit)
+    dense_only = await store.search(same_as_query, project_id=PROJECT_ID, limit=limit)
     dense_ids = {h.payload["document_id"] for h in dense_only}
 
     # --- 混合：查询向量仍指向文档A，但关键词是文档B 的型号 ---
     hybrid = await store.search(
-        same_as_query, limit=limit, sparse_vector=_sparse({"AX-2000": 1.0})
+        same_as_query, project_id=PROJECT_ID, limit=limit,
+        sparse_vector=_sparse({"AX-2000": 1.0})
     )
     hybrid_ids = {h.payload["document_id"] for h in hybrid}
 
@@ -498,12 +514,13 @@ async def test_hybrid_requires_sparse_data_in_index(store: QdrantVectorStore) ->
     chunks_a = build_chunks(1, "休假制度的说明" * 300, size=100, overlap=10)
     chunks_b = build_chunks(2, "AX-2000 设备保修期为三年" * 30, size=100, overlap=10)
 
-    await store.upsert(chunks_a, [same_as_query] * len(chunks_a), filename="制度.md")
+    await store.upsert(chunks_a, [same_as_query] * len(chunks_a), project_id=PROJECT_ID, filename="制度.md")
     # ⚠️ 故意**不传** sparse_vectors —— 模拟写入端丢失稀疏向量
-    await store.upsert(chunks_b, [orthogonal] * len(chunks_b), filename="设备手册.md")
+    await store.upsert(chunks_b, [orthogonal] * len(chunks_b), project_id=PROJECT_ID, filename="设备手册.md")
 
     hybrid = await store.search(
-        same_as_query, limit=5, sparse_vector=_sparse({"AX-2000": 1.0})
+        same_as_query, project_id=PROJECT_ID, limit=5,
+        sparse_vector=_sparse({"AX-2000": 1.0})
     )
 
     assert {h.payload["document_id"] for h in hybrid} == {1}, (
@@ -519,9 +536,9 @@ async def test_hybrid_falls_back_to_dense_without_sparse(store: QdrantVectorStor
     """
     chunks = build_chunks(1, "x" * 300, size=100, overlap=10)
     await store.upsert(chunks, [[1.0] + [0.0] * (store.dimension - 1)] * len(chunks),
-                       filename="a.md")
+                       project_id=PROJECT_ID, filename="a.md")
 
-    hits = await store.search([1.0] + [0.0] * (store.dimension - 1), limit=3,
+    hits = await store.search([1.0] + [0.0] * (store.dimension - 1), project_id=PROJECT_ID, limit=3,
                               sparse_vector=None)
 
     assert hits
@@ -535,10 +552,10 @@ async def test_hybrid_with_empty_sparse_vector_falls_back(
 
     chunks = build_chunks(1, "x" * 300, size=100, overlap=10)
     await store.upsert(chunks, [[1.0] + [0.0] * (store.dimension - 1)] * len(chunks),
-                       filename="a.md")
+                       project_id=PROJECT_ID, filename="a.md")
 
     hits = await store.search(
-        [1.0] + [0.0] * (store.dimension - 1), limit=3,
+        [1.0] + [0.0] * (store.dimension - 1), project_id=PROJECT_ID, limit=3,
         sparse_vector=qm.SparseVector(indices=[], values=[]),
     )
 
@@ -659,3 +676,199 @@ def test_server_mode_branch_uses_url(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert "url" in captured
     assert "path" not in captured
+
+
+# ---------------------------------------------------------------------------
+# 项目隔离（多租户改造 P2）—— 本文件最重要的新增部分
+# ---------------------------------------------------------------------------
+async def test_search_only_returns_the_given_project(
+    store: QdrantVectorStore,
+) -> None:
+    """**隔离的核心断言**：同一个查询，在项目 A 里搜不到项目 B 的内容。
+
+    ⚠️ 这里刻意让两个项目的内容**完全一样**（同样的文本、同样的向量）。
+       如果内容不同，检索本来就可能因为相关性差异而漏掉另一个，
+       断言就测不出「过滤到底有没有生效」—— 那会变成一条假绿。
+
+       内容相同 + 结果只来自一个项目，才能证明是**过滤条件**在起作用。
+    """
+    same_text = "年假规定：入职满一年享 5 天年假。"
+    chunks_a = build_chunks(1, same_text, size=500, overlap=50)
+    chunks_b = build_chunks(2, same_text, size=500, overlap=50)
+
+    await store.upsert(chunks_a, _vecs(store, len(chunks_a), 0.5),
+                       project_id=PROJECT_ID, filename="制度.md")
+    await store.upsert(chunks_b, _vecs(store, len(chunks_b), 0.5),
+                       project_id=OTHER_PROJECT_ID, filename="制度.md")
+
+    hits_a = await store.search(_vecs(store, 1, 0.5)[0],
+                                project_id=PROJECT_ID, limit=100)
+    hits_b = await store.search(_vecs(store, 1, 0.5)[0],
+                                project_id=OTHER_PROJECT_ID, limit=100)
+
+    assert {h.payload["document_id"] for h in hits_a} == {1}
+    assert {h.payload["document_id"] for h in hits_b} == {2}
+    assert {h.payload[PROJECT_FIELD] for h in hits_a} == {PROJECT_ID}
+    assert {h.payload[PROJECT_FIELD] for h in hits_b} == {OTHER_PROJECT_ID}
+
+
+async def test_search_on_empty_project_returns_nothing(
+    store: QdrantVectorStore,
+) -> None:
+    """项目里没内容时返回空列表，而不是"退化成搜全库"。
+
+    ⚠️ 这条防的是一种很自然的错误实现：
+       「过滤条件为空就不过滤」。那样新用户建了个空项目、提问，
+       会看到别的项目的内容，而且完全不报错。
+    """
+    await store.upsert(build_chunks(1, "y" * 600, size=500, overlap=50),
+                       _vecs(store, 2), project_id=PROJECT_ID, filename="a.md")
+
+    assert await store.search(_vecs(store, 1)[0], project_id=999999, limit=10) == []
+
+
+async def test_hybrid_search_is_also_project_scoped(
+    store: QdrantVectorStore,
+) -> None:
+    """**混合检索那条路也必须把过滤下沉到候选阶段**。
+
+    ============= 这条测试为什么这么构造 =============
+
+    只断言"最终结果里没有别的项目"是**测不出问题**的 ——
+    最终结果上还有一道过滤，即使候选阶段没过滤，最后也会被滤掉。
+
+    真正的差别在**候选池**：
+        别的项目里如果有大量高相关内容，没过滤的候选阶段会被它们占满，
+        把本项目的真正答案挤出 top-k —— 然后才被最终过滤掉，
+        于是结果变成**空**。用户看到"查不到"，而我们没有任何报错。
+
+    所以这里故意让另一个项目（PROJECT 77）里有 40 条**又同向、又命中关键词**
+    的内容，本项目（42）只有 1 条正交的：
+        候选阶段不过滤 -> 本项目那条挤不进 top-10 -> 最终结果为空
+        候选阶段过滤   -> 本项目那条是唯一候选 -> 正常返回
+
+    （第一版就是只断言了最终结果，变异测试把 prefetch 的 filter 删掉后
+      依然全绿 —— 这正是项目笔记里记的「第 9 条假绿」同一种错法。）
+    """
+    dim = store.dimension
+    same_as_query = [1.0] + [0.0] * (dim - 1)
+    orthogonal = [0.0, 1.0] + [0.0] * (dim - 2)
+
+    # 本项目：1 条，稠密方向**不正对**查询（只靠关键词才排得上）
+    chunks_mine = build_chunks(1, "内部编号 AX-2000 的报销流程说明", size=100, overlap=10)
+    # 别的项目：几十条，稠密正对查询 + 也命中关键词 -> 会占满候选池
+    chunks_other = build_chunks(2, "AX-2000 设备保修期为三年" * 200, size=100, overlap=10)
+    assert len(chunks_other) > 20, "另一个项目要有足够多的候选才能占满 prefetch"
+
+    await store.upsert(
+        chunks_mine, [orthogonal] * len(chunks_mine),
+        project_id=PROJECT_ID, filename="制度.md",
+        sparse_vectors=[_sparse({"AX-2000": 1.0}) for _ in chunks_mine],
+    )
+    await store.upsert(
+        chunks_other, [same_as_query] * len(chunks_other),
+        project_id=OTHER_PROJECT_ID, filename="设备手册.md",
+        sparse_vectors=[_sparse({"AX-2000": 1.0}) for _ in chunks_other],
+    )
+
+    hits = await store.search(
+        same_as_query, project_id=PROJECT_ID, limit=5,
+        sparse_vector=_sparse({"AX-2000": 1.0}),
+    )
+
+    assert hits, (
+        "本项目的结果被别的项目挤光了 —— 过滤没有下沉到 prefetch 候选阶段"
+    )
+    assert {h.payload["document_id"] for h in hits} == {1}
+    assert {h.payload[PROJECT_FIELD] for h in hits} == {PROJECT_ID}
+
+
+async def test_other_projects_cannot_crowd_out_the_candidate_pool(
+    store: QdrantVectorStore,
+) -> None:
+    """别的项目不能把本项目的候选挤光，让结果变成空。
+
+    场景：查询词在谁的文档里都没有 -> 关键词那一路没有候选
+    -> 结果完全由稠密候选决定。此时如果候选阶段不按项目过滤，
+    别的项目的高相似内容会占满名额，本项目的片段进不了候选池，
+    最终结果是**空** —— 用户看到"这个项目里查不到"，而内容明明在那里。
+
+    ============= 这条测试实际能证明什么（诚实说明）=============
+
+    实测确认：它能捕获「混合检索的三道过滤（两路 prefetch + 最终）全部去掉」。
+    但**去掉其中一道**（例如只去掉稠密 prefetch 的 filter）它仍然通过 ——
+    因为另一路候选仍会把本项目的内容送进来，最终结果看不出差别。
+
+    也就是说：**每一路 prefetch 各自过滤是纵深防御，不是可观测的正确性边界。**
+    正确性由最终那道 `query_filter` 兜底（纯稠密分支的过滤有单独的测试钉住）。
+    这里不硬造一个"能测出单路缺失"的构造，因为那需要断言中间候选集，
+    等于把测试绑死在实现细节上 —— 而收益只是多一个假绿的来源。
+    """
+    dim = store.dimension
+    similar = [0.9] + [0.1] * (dim - 1)   # 和查询很接近
+    identical = [1.0] + [0.0] * (dim - 1)  # 和查询完全一致
+
+    # 本项目：几条"接近但不完全一致"的内容
+    chunks_mine = build_chunks(1, "内部制度的说明" * 100, size=100, overlap=10)
+    # 别的项目：几十条"完全一致"的内容 —— 不设防时会占满稠密候选
+    chunks_other = build_chunks(2, "别的项目的说明" * 400, size=100, overlap=10)
+    assert len(chunks_other) > 10, "另一个项目要足够多才能占满 prefetch"
+
+    await store.upsert(chunks_mine, [similar] * len(chunks_mine),
+                       project_id=PROJECT_ID, filename="我的.md")
+    await store.upsert(chunks_other, [identical] * len(chunks_other),
+                       project_id=OTHER_PROJECT_ID, filename="别人的.md")
+
+    # ⚠️ 关键词在谁的文档里都没有 -> 结果只由稠密候选决定
+    hits = await store.search(
+        identical, project_id=PROJECT_ID, limit=5,
+        sparse_vector=_sparse({"这个词谁的文档里都没有": 1.0}),
+    )
+
+    assert hits, "本项目的结果被别的项目挤光了 —— 隔离过滤失效"
+    assert {h.payload["document_id"] for h in hits} == {1}
+    assert {h.payload[PROJECT_FIELD] for h in hits} == {PROJECT_ID}
+
+
+async def test_delete_by_project_removes_only_that_project(
+    store: QdrantVectorStore,
+) -> None:
+    """按项目删：目标项目清空，另一个项目完好。"""
+    await store.upsert(build_chunks(1, "x" * 1300, size=500, overlap=50),
+                       _vecs(store, 3), project_id=PROJECT_ID, filename="a.md")
+    await store.upsert(build_chunks(2, "y" * 600, size=500, overlap=50),
+                       _vecs(store, 2), project_id=OTHER_PROJECT_ID, filename="b.md")
+
+    await store.delete_by_project(PROJECT_ID)
+
+    assert await store.search(_vecs(store, 1)[0], project_id=PROJECT_ID, limit=10) == []
+    assert len(await store.search(_vecs(store, 1)[0],
+                                  project_id=OTHER_PROJECT_ID, limit=10)) == 2
+
+
+async def test_delete_by_project_on_missing_collection_is_safe(
+    store: QdrantVectorStore,
+) -> None:
+    """collection 还不存在时删项目不能报错（新库、空库都会走到）。"""
+    await store.delete_by_project(123)  # 不抛异常即通过
+
+
+def test_search_requires_project_id() -> None:
+    """`project_id` 必须是**必填关键字参数**。
+
+    ⚠️ 这条测试守的是「隔离不能靠纪律」这条设计。
+       如果哪天有人给它加了默认值（例如 `project_id: int = 0`），
+       新代码路径漏传时会静默搜到别的项目 —— 不报错、极难发现。
+       这条测试会让那次改动立刻失败。
+    """
+    import inspect
+
+    sig = inspect.signature(QdrantVectorStore.search)
+    param = sig.parameters["project_id"]
+    assert param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert param.default is inspect.Parameter.empty, (
+        "project_id 不能有默认值 —— 见 QdrantVectorStore.search 的说明"
+    )
+
+    upsert_sig = inspect.signature(QdrantVectorStore.upsert)
+    assert upsert_sig.parameters["project_id"].default is inspect.Parameter.empty

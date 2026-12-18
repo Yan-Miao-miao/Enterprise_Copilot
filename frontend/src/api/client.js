@@ -53,7 +53,7 @@ function tryRefresh() {
   return refreshPromise
 }
 
-async function doFetch(path, { method = 'GET', headers = {}, body } = {}, token) {
+async function doFetch(path, { method = 'GET', headers = {}, body, signal } = {}, token) {
   const h = { ...headers }
   if (token) h['Authorization'] = `Bearer ${token}`
   if (body !== undefined && !(body instanceof FormData)) h['Content-Type'] = 'application/json'
@@ -63,7 +63,9 @@ async function doFetch(path, { method = 'GET', headers = {}, body } = {}, token)
       : body instanceof FormData
         ? body
         : JSON.stringify(body)
-  return fetch(BASE + path, { method, headers: h, body: payload })
+  // signal 用于"停止"：agent 模式是非流式的，一次请求可能等好几秒，
+  // 没有它就没办法中途取消。
+  return fetch(BASE + path, { method, headers: h, body: payload, signal })
 }
 
 async function parseResponse(res) {

@@ -8,6 +8,11 @@
     3. 只有 FAILED 状态可以重试，其他状态 409
     4. 分页参数与 limit 上限
     5. 删除文件失败**不应阻止**记录删除（文件是惰性的，只要记日志）
+    6. **项目隔离**：别人的文档一律 404，看不到也删不掉
+
+⚠️ 多租户改造后，测试的构造顺序变了：
+    必须先 `_auth()` 登录（注册时会自动建一个默认项目），
+    再往**那个项目**里放文档 —— 否则接口按项目过滤，一条也查不到。
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.document_service as service_module
 from app.models.document import Document, DocumentStatus
+from app.models.project import Project
 from app.models.user import User
 from app.repositories.document_repository import DocumentRepository
 
@@ -85,23 +91,56 @@ async def _auth(client: AsyncClient, username: str = "crud") -> dict[str, str]:
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
+async def _default_project(
+    db_session: AsyncSession, username: str = "crud"
+) -> Project:
+    """取某个用户的默认项目（最早创建的那个）。
+
+    注册流程会自动建它，所以 `_auth()` 之后一定存在。
+    文档必须挂在这个项目里，接口才看得到 —— 这正是隔离的表现。
+    """
+    user = (
+        await db_session.execute(select(User).where(User.username == username))
+    ).scalar_one()
+    project = (
+        await db_session.execute(
+            select(Project).where(Project.user_id == user.id).order_by(Project.id)
+        )
+    ).scalars().first()
+    assert project is not None, "注册后应当自动创建默认项目"
+    return project
+
+
 async def _make_document(
-    db_session: AsyncSession, *, status: str = DocumentStatus.READY, **overrides: Any
+    db_session: AsyncSession,
+    project: Project | None = None,
+    *,
+    status: str = DocumentStatus.READY,
+    **overrides: Any,
 ) -> Document:
-    user = (await db_session.execute(select(User).limit(1))).scalar_one_or_none()
-    if user is None:
-        user = User(username="fixture_owner", password_hash="x" * 60)
+    """建一条文档。
+
+    不传 project 时会自己造一个（连同用户）—— 给「不需要登录也能构造数据」
+    的负向用例用（例如未认证访问时，数据是否会被改动）。
+    """
+    if project is None:
+        user = User(username=f"owner_{id(overrides)}", password_hash="x" * 60)
         db_session.add(user)
         await db_session.commit()
         await db_session.refresh(user)
+        project = Project(user_id=user.id, name="测试项目")
+        db_session.add(project)
+        await db_session.commit()
+        await db_session.refresh(project)
 
     fields: dict[str, Any] = {
+        "project_id": project.id,
         "filename": "制度.txt",
         "stored_path": "2026/09/abc.txt",
         "content_type": "text/plain",
         "size_bytes": 10,
         "checksum": ("c" * 64),
-        "uploaded_by": user.id,
+        "uploaded_by": project.user_id,
         "status": status,
     }
     fields.update(overrides)
@@ -116,20 +155,22 @@ async def _make_document(
 # GET /documents（列表）
 # ---------------------------------------------------------------------------
 async def test_list_documents(client: AsyncClient, db_session: AsyncSession) -> None:
-    await _make_document(db_session, checksum="a" * 64)
-    await _make_document(db_session, checksum="b" * 64)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    await _make_document(db_session, project, checksum="a" * 64)
+    await _make_document(db_session, project, checksum="b" * 64)
 
     resp = await client.get(DOCS_URL, headers=headers)
 
     assert resp.status_code == 200
-    assert len(resp.json()) >= 2
+    assert len(resp.json()) == 2
 
 
 async def test_list_respects_limit(client: AsyncClient, db_session: AsyncSession) -> None:
-    for i in range(3):
-        await _make_document(db_session, checksum=f"{i}" * 64)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    for i in range(3):
+        await _make_document(db_session, project, checksum=f"{i}" * 64)
 
     resp = await client.get(f"{DOCS_URL}?limit=1", headers=headers)
 
@@ -137,8 +178,12 @@ async def test_list_respects_limit(client: AsyncClient, db_session: AsyncSession
 
 
 async def test_list_respects_offset(client: AsyncClient, db_session: AsyncSession) -> None:
-    docs = [await _make_document(db_session, checksum=f"{i}" * 64) for i in range(3)]
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    docs = [
+        await _make_document(db_session, project, checksum=f"{i}" * 64)
+        for i in range(3)
+    ]
 
     resp = await client.get(f"{DOCS_URL}?limit=10&offset=2", headers=headers)
 
@@ -163,8 +208,9 @@ async def test_list_rejects_invalid_pagination(
 async def test_list_never_exposes_stored_path(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    await _make_document(db_session)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    await _make_document(db_session, project)
 
     resp = await client.get(DOCS_URL, headers=headers)
 
@@ -175,12 +221,46 @@ async def test_list_requires_auth(client: AsyncClient) -> None:
     assert (await client.get(DOCS_URL)).status_code == 401
 
 
+async def test_list_only_shows_own_project_documents(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """列表只返回**自己项目**里的文档。
+
+    ⚠️ 这条防的是改造前真实存在的漏洞：
+       `uploaded_by` 写了但从来没被读过，列表接口无条件返回全部人的文档。
+       单用户测试时完全看不出来，多人一用就是真问题。
+    """
+    headers = await _auth(client)
+    mine = await _default_project(db_session)
+
+    # 别人的项目 + 文档
+    other_user = User(username="someone_else", password_hash="x" * 60)
+    db_session.add(other_user)
+    await db_session.commit()
+    await db_session.refresh(other_user)
+    other_project = Project(user_id=other_user.id, name="别人的项目")
+    db_session.add(other_project)
+    await db_session.commit()
+    await db_session.refresh(other_project)
+
+    await _make_document(db_session, mine, checksum="m" * 64)
+    await _make_document(db_session, other_project, checksum="o" * 64)
+
+    resp = await client.get(DOCS_URL, headers=headers)
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["project_id"] == mine.id
+
+
 # ---------------------------------------------------------------------------
 # GET /documents/{id}
 # ---------------------------------------------------------------------------
 async def test_get_document(client: AsyncClient, db_session: AsyncSession) -> None:
-    doc = await _make_document(db_session, status=DocumentStatus.PENDING)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project, status=DocumentStatus.PENDING)
 
     resp = await client.get(f"{DOCS_URL}/{doc.id}", headers=headers)
 
@@ -202,6 +282,32 @@ async def test_get_document_requires_auth(client: AsyncClient) -> None:
     assert (await client.get(f"{DOCS_URL}/1")).status_code == 401
 
 
+async def test_get_another_users_document_returns_404(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """别人的文档：**404，不是 403**。
+
+    ⚠️ 403 等于确认「这个 id 存在」，攻击者可以据此枚举出系统里有哪些文档。
+       统一 404 让「不存在」和「不是你的」无法区分 —— 与对话接口的既有约定一致。
+    """
+    headers = await _auth(client)
+
+    other_user = User(username="intruder_target", password_hash="x" * 60)
+    db_session.add(other_user)
+    await db_session.commit()
+    await db_session.refresh(other_user)
+    other_project = Project(user_id=other_user.id, name="别人的项目")
+    db_session.add(other_project)
+    await db_session.commit()
+    await db_session.refresh(other_project)
+    doc = await _make_document(db_session, other_project)
+
+    resp = await client.get(f"{DOCS_URL}/{doc.id}", headers=headers)
+
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "DOCUMENT_NOT_FOUND"
+
+
 # ---------------------------------------------------------------------------
 # DELETE /documents/{id} —— 顺序是重点
 # ---------------------------------------------------------------------------
@@ -219,8 +325,9 @@ async def test_delete_calls_in_correct_order(
     断言的是**完整时间线**，不是"三个都被调用了"。
     三个独立列表测不出顺序（它们之间没有相对位置信息）。
     """
-    doc = await _make_document(db_session)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project)
 
     resp = await client.delete(f"{DOCS_URL}/{doc.id}", headers=headers)
 
@@ -240,8 +347,9 @@ async def test_delete_removes_all_three(
 
     只删记录的话会留下"孤儿向量"（污染检索）和"孤儿文件"（占磁盘）。
     """
-    doc = await _make_document(db_session)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project)
 
     await client.delete(f"{DOCS_URL}/{doc.id}", headers=headers)
 
@@ -263,8 +371,9 @@ async def test_delete_returns_204_without_body(
     会让 `-> None` 被解析成 NoneType（truthy）从而被当成响应模型 ——
     所以必须显式写 response_model=None。
     """
-    doc = await _make_document(db_session)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project)
 
     resp = await client.delete(f"{DOCS_URL}/{doc.id}", headers=headers)
 
@@ -289,6 +398,37 @@ async def test_delete_requires_auth(client: AsyncClient, db_session: AsyncSessio
     assert (await client.delete(f"{DOCS_URL}/{doc.id}")).status_code == 401
 
 
+async def test_delete_another_users_document_is_404_and_touches_nothing(
+    client: AsyncClient, db_session: AsyncSession, store: RecordingStore,
+    timeline: list[str],
+) -> None:
+    """删别人的文档必须 404，且**什么都不碰**。
+
+    ⚠️ 这是最危险的一条：改造前删除接口只按 id 删，
+       不校验归属 —— 用户 A 只要猜到 id 就能删掉 B 的文档。
+       注意断言 `timeline == []`：越权请求连向量都不该去碰，
+       否则「拒绝」只拒绝了最后一步，前面的破坏已经发生了。
+    """
+    headers = await _auth(client)
+
+    other_user = User(username="delete_victim", password_hash="x" * 60)
+    db_session.add(other_user)
+    await db_session.commit()
+    await db_session.refresh(other_user)
+    other_project = Project(user_id=other_user.id, name="别人的项目")
+    db_session.add(other_project)
+    await db_session.commit()
+    await db_session.refresh(other_project)
+    doc = await _make_document(db_session, other_project)
+
+    resp = await client.delete(f"{DOCS_URL}/{doc.id}", headers=headers)
+
+    assert resp.status_code == 404
+    assert timeline == []
+    assert (await db_session.execute(
+        select(Document).where(Document.id == doc.id))).scalar_one_or_none() is not None
+
+
 async def test_delete_aborts_when_vector_delete_fails(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
     timeline: list[str],
@@ -310,8 +450,9 @@ async def test_delete_aborts_when_vector_delete_fails(
     """
     failing = RecordingStore(timeline, fail=True)
     monkeypatch.setattr(service_module, "get_vector_store", lambda: failing)
-    doc = await _make_document(db_session)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project)
 
     with pytest.raises(Exception):
         await client.delete(f"{DOCS_URL}/{doc.id}", headers=headers)
@@ -347,8 +488,9 @@ async def test_delete_continues_when_file_delete_fails(
 
     monkeypatch.setattr(service_module, "DocumentRepository", RecordingRepo)
     monkeypatch.setattr(service_module, "delete_stored_file", boom)
-    doc = await _make_document(db_session)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project)
 
     resp = await client.delete(f"{DOCS_URL}/{doc.id}", headers=headers)
 
@@ -369,9 +511,11 @@ async def test_retry_failed_document(
     import app.api.v1.documents as docs_module
     monkeypatch.setattr(docs_module, "process_document", enqueued.append)
 
-    doc = await _make_document(db_session, status=DocumentStatus.FAILED,
-                               error_message="上次失败了")
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(
+        db_session, project, status=DocumentStatus.FAILED, error_message="上次失败了"
+    )
 
     resp = await client.post(f"{DOCS_URL}/{doc.id}/retry", headers=headers)
 
@@ -400,8 +544,11 @@ async def test_retry_rejected_for_non_failed_status(
     enqueued: list[int] = []
     monkeypatch.setattr(docs_module, "process_document", enqueued.append)
 
-    doc = await _make_document(db_session, status=status, checksum=status.value[0] * 64)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(
+        db_session, project, status=status, checksum=status.value[0] * 64
+    )
 
     resp = await client.post(f"{DOCS_URL}/{doc.id}/retry", headers=headers)
 
@@ -413,8 +560,9 @@ async def test_retry_rejected_for_non_failed_status(
 async def test_retry_does_not_change_status_of_rejected_document(
     client: AsyncClient, db_session: AsyncSession,
 ) -> None:
-    doc = await _make_document(db_session, status=DocumentStatus.READY)
     headers = await _auth(client)
+    project = await _default_project(db_session)
+    doc = await _make_document(db_session, project, status=DocumentStatus.READY)
 
     await client.post(f"{DOCS_URL}/{doc.id}/retry", headers=headers)
 
@@ -436,3 +584,29 @@ async def test_retry_requires_auth(client: AsyncClient, db_session: AsyncSession
     doc = await _make_document(db_session, status=DocumentStatus.FAILED)
 
     assert (await client.post(f"{DOCS_URL}/{doc.id}/retry")).status_code == 401
+
+
+async def test_retry_another_users_document_is_404(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重试别人的文档必须 404，且不入队。"""
+    import app.api.v1.documents as docs_module
+    enqueued: list[int] = []
+    monkeypatch.setattr(docs_module, "process_document", enqueued.append)
+
+    headers = await _auth(client)
+
+    other_user = User(username="retry_victim", password_hash="x" * 60)
+    db_session.add(other_user)
+    await db_session.commit()
+    await db_session.refresh(other_user)
+    other_project = Project(user_id=other_user.id, name="别人的项目")
+    db_session.add(other_project)
+    await db_session.commit()
+    await db_session.refresh(other_project)
+    doc = await _make_document(db_session, other_project, status=DocumentStatus.FAILED)
+
+    resp = await client.post(f"{DOCS_URL}/{doc.id}/retry", headers=headers)
+
+    assert resp.status_code == 404
+    assert enqueued == [], "越权请求不该触发后台任务"

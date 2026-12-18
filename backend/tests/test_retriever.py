@@ -21,6 +21,12 @@ from app.rag.reranker import RerankResult
 from app.rag.retriever import InvalidQueryError, RetrievedChunk, Retriever
 from app.rag.vector_store import ScoredPayload
 
+# ⚠️ 故意用一个**不是 1** 的项目 id。
+#    用 1 的话，「把 project_id 写死成 1」这种变异也能通过 ——
+#    测试看起来在验证隔离，实际什么也没验证（项目在 Sprint 4 踩过
+#    完全一样的坑：调用者恰好是 id=1）。
+PROJECT_ID = 42
+
 
 # ---------------------------------------------------------------------------
 # 假实现
@@ -44,10 +50,12 @@ class FakeStore:
         self.calls: list[dict] = []
 
     async def search(
-        self, vector: list[float], limit: int, *, sparse_vector=None
+        self, vector: list[float], limit: int, *, project_id: int, sparse_vector=None
     ) -> list[ScoredPayload]:
-        # 记下 sparse_vector 是不是传了 —— 混合检索的开关靠它
+        # 记下 sparse_vector 是不是传了 —— 混合检索的开关靠它；
+        # 记下 project_id 是为了能断言「隔离条件真的传到了存储层」。
         self.calls.append({"vector": vector, "limit": limit,
+                           "project_id": project_id,
                            "sparse_vector": sparse_vector})
         return self.hits[:limit]
 
@@ -104,7 +112,7 @@ def make(
 async def test_returns_retrieved_chunks() -> None:
     retriever, _, _ = make([hit()])
 
-    got = await retriever.retrieve("请假要提前几天")
+    got = await retriever.retrieve("请假要提前几天", project_id=PROJECT_ID)
 
     assert len(got) == 1
     assert isinstance(got[0], RetrievedChunk)
@@ -123,7 +131,7 @@ async def test_score_is_passed_through() -> None:
     """
     retriever, _, _ = make([hit(score=0.987654321)])
 
-    got = await retriever.retrieve("x")
+    got = await retriever.retrieve("x", project_id=PROJECT_ID)
 
     assert got[0].score == 0.987654321
 
@@ -133,7 +141,7 @@ async def test_preserves_store_order() -> None:
     retriever, _, _ = make([hit(0.9, chunk_index=0), hit(0.5, chunk_index=1),
                             hit(0.1, chunk_index=2)])
 
-    got = await retriever.retrieve("x")
+    got = await retriever.retrieve("x", project_id=PROJECT_ID)
 
     assert [c.chunk_index for c in got] == [0, 1, 2]
     assert [c.score for c in got] == [0.9, 0.5, 0.1]
@@ -142,7 +150,7 @@ async def test_preserves_store_order() -> None:
 async def test_embeds_the_query() -> None:
     retriever, store, emb = make([hit()])
 
-    await retriever.retrieve("请假要提前几天")
+    await retriever.retrieve("请假要提前几天", project_id=PROJECT_ID)
 
     assert emb.queries == ["请假要提前几天"]
     assert store.calls[0]["vector"] == [0.1] * 8, "传给 store 的必须是 embedding 的结果"
@@ -155,7 +163,7 @@ async def test_query_is_stripped_before_embedding() -> None:
     """
     retriever, _, emb = make([hit()])
 
-    await retriever.retrieve("  请假流程  ")
+    await retriever.retrieve("  请假流程  ", project_id=PROJECT_ID)
 
     assert emb.queries == ["请假流程"]
 
@@ -174,7 +182,7 @@ async def test_empty_query_is_rejected(query: str) -> None:
     retriever, store, emb = make([hit()])
 
     with pytest.raises(InvalidQueryError):
-        await retriever.retrieve(query)
+        await retriever.retrieve(query, project_id=PROJECT_ID)
 
     assert emb.queries == [], "空查询不该浪费一次 embedding 调用"
     assert store.calls == [], "空查询不该碰向量库"
@@ -189,7 +197,7 @@ async def test_invalid_query_has_its_own_code() -> None:
     retriever, _, _ = make()
 
     with pytest.raises(InvalidQueryError) as exc:
-        await retriever.retrieve("   ")
+        await retriever.retrieve("   ", project_id=PROJECT_ID)
 
     assert exc.value.code == "INVALID_QUERY"
 
@@ -200,7 +208,7 @@ async def test_invalid_query_has_its_own_code() -> None:
 async def test_top_k_is_forwarded() -> None:
     retriever, store, _ = make([hit()])
 
-    await retriever.retrieve("x", top_k=7)
+    await retriever.retrieve("x", top_k=7, project_id=PROJECT_ID)
 
     assert store.calls[0]["limit"] == 7
 
@@ -208,7 +216,7 @@ async def test_top_k_is_forwarded() -> None:
 async def test_default_top_k_comes_from_settings() -> None:
     retriever, store, _ = make([hit()])
 
-    await retriever.retrieve("x")
+    await retriever.retrieve("x", project_id=PROJECT_ID)
 
     assert store.calls[0]["limit"] == settings.RETRIEVAL_TOP_K
 
@@ -220,7 +228,7 @@ async def test_top_k_zero_is_respected_not_treated_as_unset() -> None:
     """
     retriever, store, _ = make([hit()])
 
-    await retriever.retrieve("x", top_k=0)
+    await retriever.retrieve("x", top_k=0, project_id=PROJECT_ID)
 
     assert store.calls[0]["limit"] == 0
 
@@ -236,7 +244,7 @@ async def test_empty_knowledge_base_returns_empty_list() -> None:
     """
     retriever, _, _ = make([])
 
-    assert await retriever.retrieve("随便问点什么") == []
+    assert await retriever.retrieve("随便问点什么", project_id=PROJECT_ID) == []
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +258,7 @@ async def test_skips_hit_without_text() -> None:
     """
     retriever, _, _ = make([hit(0.9, text=None), hit(0.8, chunk_index=1)])
 
-    got = await retriever.retrieve("x")
+    got = await retriever.retrieve("x", project_id=PROJECT_ID)
 
     assert len(got) == 1
     assert got[0].chunk_index == 1
@@ -259,7 +267,7 @@ async def test_skips_hit_without_text() -> None:
 async def test_skips_hit_with_empty_text() -> None:
     retriever, _, _ = make([hit(text=""), hit(0.8, chunk_index=1)])
 
-    assert len(await retriever.retrieve("x")) == 1
+    assert len(await retriever.retrieve("x", project_id=PROJECT_ID)) == 1
 
 
 @pytest.mark.parametrize("field", ["document_id", "chunk_index"])
@@ -273,7 +281,7 @@ async def test_skips_hit_without_locator_field(field: str) -> None:
     """
     retriever, _, _ = make([hit(**{field: None}), hit(0.8, chunk_index=1)])
 
-    got = await retriever.retrieve("x")
+    got = await retriever.retrieve("x", project_id=PROJECT_ID)
 
     assert len(got) == 1
     assert got[0].chunk_index == 1
@@ -287,7 +295,7 @@ async def test_missing_filename_falls_back_to_empty_string() -> None:
     """
     retriever, _, _ = make([hit(filename=None)])
 
-    got = await retriever.retrieve("x")
+    got = await retriever.retrieve("x", project_id=PROJECT_ID)
 
     assert len(got) == 1
     assert got[0].filename == ""
@@ -296,7 +304,7 @@ async def test_missing_filename_falls_back_to_empty_string() -> None:
 async def test_all_hits_incomplete_returns_empty() -> None:
     retriever, _, _ = make([hit(text=None), hit(text="")])
 
-    assert await retriever.retrieve("x") == []
+    assert await retriever.retrieve("x", project_id=PROJECT_ID) == []
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +346,7 @@ async def test_rerank_replaces_score() -> None:
     rr = FakeReranker([RerankResult(index=2, score=0.99)])
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    got = await retriever.retrieve("q")
+    got = await retriever.retrieve("q", project_id=PROJECT_ID)
 
     assert got[0].chunk_index == 2
     assert got[0].score == 0.99
@@ -353,7 +361,7 @@ async def test_rerank_preserves_vector_score() -> None:
     rr = FakeReranker([RerankResult(index=2, score=0.99)])
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    got = await retriever.retrieve("q")
+    got = await retriever.retrieve("q", project_id=PROJECT_ID)
 
     assert got[0].score == 0.99          # rerank 分数
     assert got[0].vector_score == 0.70   # 粗排时它排第三
@@ -366,7 +374,7 @@ async def test_rerank_reorders_by_rerank_score() -> None:
     ])
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    got = await retriever.retrieve("q")
+    got = await retriever.retrieve("q", project_id=PROJECT_ID)
 
     assert [c.chunk_index for c in got] == [2, 0]
 
@@ -375,7 +383,7 @@ async def test_rerank_receives_candidate_texts() -> None:
     rr = FakeReranker()
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    await retriever.retrieve("问题", top_k=3)
+    await retriever.retrieve("问题", top_k=3, project_id=PROJECT_ID)
 
     query, documents, top_n = rr.calls[0]
     assert query == "问题"
@@ -387,7 +395,7 @@ async def test_rerank_top_n_forwarded() -> None:
     rr = FakeReranker()
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    await retriever.retrieve("q", top_n=2)
+    await retriever.retrieve("q", top_n=2, project_id=PROJECT_ID)
 
     assert rr.calls[0][2] == 2
 
@@ -397,7 +405,7 @@ async def test_rerank_disabled_skips_reranker() -> None:
     rr = FakeReranker()
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    got = await retriever.retrieve("q", rerank=False)
+    got = await retriever.retrieve("q", rerank=False, project_id=PROJECT_ID)
 
     assert rr.calls == []
     assert [c.score for c in got] == [0.90, 0.80, 0.70]
@@ -408,7 +416,7 @@ async def test_no_reranker_configured_falls_back_to_vector() -> None:
     """没注入 reranker 时退化成纯向量检索，不报错。"""
     retriever, _, _ = make(_three_hits(), reranker=None)
 
-    got = await retriever.retrieve("q")
+    got = await retriever.retrieve("q", project_id=PROJECT_ID)
 
     assert len(got) == 3
     assert got[0].score == 0.90
@@ -424,7 +432,7 @@ async def test_empty_candidates_skips_reranker() -> None:
     rr = FakeReranker()
     retriever, _, _ = make([], reranker=rr)
 
-    got = await retriever.retrieve("q")
+    got = await retriever.retrieve("q", project_id=PROJECT_ID)
 
     assert got == []
     assert rr.calls == [], "空候选不该发 rerank 请求（会 400）"
@@ -439,7 +447,7 @@ async def test_reranker_returning_empty_falls_back_to_candidates() -> None:
     rr = FakeReranker([])
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    got = await retriever.retrieve("q")
+    got = await retriever.retrieve("q", project_id=PROJECT_ID)
 
     assert len(got) == len(_three_hits()), "应退回全部候选（不足 top_n 时不截断）"
     assert got[0].score == 0.90, "应退回向量分数而非 rerank 分数"
@@ -459,7 +467,7 @@ async def test_reranker_error_propagates() -> None:
     retriever, _, _ = make(_three_hits(), reranker=Boom())
 
     with pytest.raises(RerankError):
-        await retriever.retrieve("q")
+        await retriever.retrieve("q", project_id=PROJECT_ID)
 
 
 async def test_vector_score_equals_score_without_rerank() -> None:
@@ -467,7 +475,7 @@ async def test_vector_score_equals_score_without_rerank() -> None:
     rr = FakeReranker()
     retriever, _, _ = make(_three_hits(), reranker=rr)
 
-    got = await retriever.retrieve("q", rerank=False)
+    got = await retriever.retrieve("q", rerank=False, project_id=PROJECT_ID)
 
     assert all(c.vector_score == c.score for c in got)
 
@@ -504,7 +512,7 @@ async def test_hybrid_passes_sparse_vector_to_store() -> None:
     enc = FakeSparseEncoder()
     retriever, store, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
 
-    await retriever.retrieve("年假有几天", hybrid=True)
+    await retriever.retrieve("年假有几天", hybrid=True, project_id=PROJECT_ID)
 
     assert store.calls[0]["sparse_vector"] is not None
     assert enc.encoded == ["年假有几天"]
@@ -518,7 +526,7 @@ async def test_hybrid_disabled_passes_none() -> None:
     enc = FakeSparseEncoder()
     retriever, store, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
 
-    await retriever.retrieve("年假有几天", hybrid=False)
+    await retriever.retrieve("年假有几天", hybrid=False, project_id=PROJECT_ID)
 
     assert store.calls[0]["sparse_vector"] is None
     assert enc.encoded == [], "关了就不该浪费一次编码"
@@ -531,7 +539,7 @@ async def test_no_sparse_encoder_falls_back_to_dense() -> None:
     """
     retriever, store, _ = make_with_sparse(_three_hits(), sparse_encoder=None)
 
-    got = await retriever.retrieve("q", hybrid=True)
+    got = await retriever.retrieve("q", hybrid=True, project_id=PROJECT_ID)
 
     assert store.calls[0]["sparse_vector"] is None
     assert len(got) == 3
@@ -545,7 +553,7 @@ async def test_sparse_encoder_uses_normalized_query() -> None:
     enc = FakeSparseEncoder()
     retriever, _, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
 
-    await retriever.retrieve("  年假有几天  ")
+    await retriever.retrieve("  年假有几天  ", project_id=PROJECT_ID)
 
     assert enc.encoded == ["年假有几天"]
 
@@ -556,6 +564,6 @@ async def test_sparse_encoder_not_called_for_empty_query() -> None:
     retriever, _, _ = make_with_sparse(_three_hits(), sparse_encoder=enc)
 
     with pytest.raises(InvalidQueryError):
-        await retriever.retrieve("   ")
+        await retriever.retrieve("   ", project_id=PROJECT_ID)
 
     assert enc.encoded == []

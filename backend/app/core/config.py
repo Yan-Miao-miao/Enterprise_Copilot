@@ -168,6 +168,47 @@ class Settings(BaseSettings):
     RAG_MAX_CONTEXT_CHARS: int = 6000
 
     # =======================================================================
+    # Agent（Sprint 4）
+    # =======================================================================
+    # Agent 循环的最大步数。一步 = 模型决策一次 + 工具执行一次。
+    #
+    # 为什么要有上限：Agent 是个循环，没有终止保证就会无限烧 API 额度。
+    # 取 6 的依据：本项目最复杂的场景是「查制度 + 查个人记录 + 综合」，
+    # 正常 2~3 步完成；留一倍余量给「模型第一次参数填错、自己纠正」。
+    #
+    # ⚠️ 这是**业务层**的上限（达到时干净收尾、把已拿到的信息答出来）。
+    #    框架层的兜底是 AGENT_RECURSION_LIMIT，见那边的说明。
+    AGENT_MAX_STEPS: int = 6
+
+    # 工具调用需要确定性：同一个问题应该调同样的工具、同样的参数。
+    # 用 0.0 而不是全局默认的 0.1 —— 和 QueryRewriter 用 0.0 是同一个理由：
+    # 工具选择会直接决定答案依据什么数据，不该有随机性。
+    AGENT_TEMPERATURE: float = 0.0
+
+    # 单个工具结果进入模型上下文的字数上限。
+    #
+    # 为什么必须有：工具结果会进模型上下文。一个没设上限的查询
+    # （比如"列出所有文档"）会撑爆上下文、烧钱，还顺带把 prompt 里的
+    # 指令挤掉。超出时**截断并注明**，而不是静默丢弃。
+    AGENT_TOOL_RESULT_MAX_CHARS: int = 4000
+
+    # Knowledge 工具默认送进结果的片段条数（对齐 RERANK_TOP_N）。
+    # 模型可以在工具参数里覆盖它。
+    AGENT_KNOWLEDGE_TOP_N: int = 5
+
+    # 框架级兜底：LangGraph 的 recursion_limit。
+    #
+    # 为什么业务上限之外还要它：AGENT_MAX_STEPS 靠 state 里的计数器实现，
+    # 万一计数器写错了（比如条件边判断反了），循环就没人管了。
+    # 它是**最后一道防线**，触发方式是抛 GraphRecursionError（当 500 处理）——
+    # 所以设得比业务上限宽松，正常情况下永远不该走到它。
+    #
+    # ⚠️ 必须 > 2 * AGENT_MAX_STEPS：每一步 = 模型调用 + 工具调用 = 2 个 superstep。
+    #    配错了会在运行到业务上限时**先**被框架抛异常，用户看到 500
+    #    而不是"信息不足"的正常回答。启动自检会拦这个配置错误。
+    AGENT_RECURSION_LIMIT: int = 20
+
+    # =======================================================================
     # 向量数据库
     # =======================================================================
     QDRANT_MODE: Literal["local", "server"] = "local"
@@ -176,11 +217,72 @@ class Settings(BaseSettings):
     QDRANT_COLLECTION: str = "enterprise_knowledge"
 
     # =======================================================================
+    # Redis（Sprint 5 Step 5.2）
+    # 用途只有三个，别扩张（见 docs/sprint5_design.md D5-3）：
+    #     1. refresh token 黑名单（jti 级别的吊销）
+    #     2. 限流计数（要跨 worker 共享，进程内 dict 在多进程下失效）
+    #     3. Celery 的 result backend
+    # ❌ 不缓存检索结果、不缓存会话 —— 缓存失效策略出错会让用户看到
+    #    已经删除的资料，比慢几秒严重得多。
+    # =======================================================================
+    #
+    # ⚠️ 默认关闭是**有意的**（D2「先本地跑通」的直接应用）：
+    #    没有 Redis 也能启动、也能跑测试。
+    #    代价是**限流与 token 吊销都不生效** —— 所以 APP_ENV=prod
+    #    且这里为 False 时，启动自检会**直接拒绝启动**。
+    #    "忘了开 Redis 于是完全没有限流"是最糟的情况：它不报错、
+    #    功能看起来一切正常，只会在被刷爆时才发现。
+    REDIS_ENABLED: bool = False
+    REDIS_URL: str = "redis://127.0.0.1:6379/0"
+
+    # --- 限流配额（每分钟，Sprint 5 Step 5.3）---
+    # ⚠️ agent 明显低于 rag，这不是随手定的：一次 agent 问答 = 2~6 次 LLM
+    #    + 每次检索 1 次 rerank，同一个"1 次请求"可能烧掉 6 倍。
+    #    实测：agent 那批问题平均耗时 11.4 秒、11 次工具调用 / 10 题。
+    RATE_LIMIT_LOGIN_PER_MINUTE: int = 5      # 按 IP；同时缓解登录的时间侧信道
+    RATE_LIMIT_CHAT_PER_MINUTE: int = 30      # 按用户（rag 模式）
+    RATE_LIMIT_AGENT_PER_MINUTE: int = 10     # 按用户（agent 模式，贵得多）
+
+    # ⚠️ 是否信任 `X-Forwarded-For` 头来判定客户端 IP。
+    #
+    # **默认 false**，因为无条件相信它会让限流完全失效：
+    # 攻击者每次请求换一个 XFF 值，就被当成来自不同 IP，
+    # 登录限流的 5 次/分钟形同虚设。
+    #
+    # 只有**明确部署了可信反向代理**（Nginx/Traefik/云 LB）时才打开。
+    # 本项目当前没有代理，所以默认关闭。
+    TRUST_PROXY_HEADERS: bool = False
+
+    # --- 上游重试（Sprint 5 Step 5.8）---
+    # ⚠️ 只作用于 embedding / rerank（幂等、便宜）；**LLM 刻意不重试**
+    #    （贵、不幂等、用户已经等了几秒）。见 core/retry.py 的说明。
+    #
+    # 退避是"指数 × 抖动"：固定间隔会让一批失败任务在同一时刻
+    # 再次涌向已经过载的上游（惊群），把重试变成第二波攻击。
+    UPSTREAM_RETRY_ATTEMPTS: int = 3
+    UPSTREAM_RETRY_BASE_DELAY: float = 0.5
+    UPSTREAM_RETRY_MAX_DELAY: float = 8.0
+
+    # =======================================================================
     # 异步任务
     # =======================================================================
     TASK_BACKEND: Literal["background", "celery"] = "background"
     CELERY_BROKER_URL: str = "amqp://guest:guest@127.0.0.1:5672//"
-    CELERY_RESULT_BACKEND: str = "redis://127.0.0.1:6379/0"
+    #
+    # ⚠️ Celery 的结果**故意用 db 1**，和上面 REDIS_URL 的 db 0 分开。
+    #    两者混在一个 db 里的话，一次运维操作 FLUSHDB（清缓存/清限流计数，
+    #    很正常的动作）会**同时清掉所有异步任务的结果** ——
+    #    表现是"任务明明跑完了，状态却查不到"。
+    #    这种故障排查起来会绕很远，分开是最省事的预防。
+    CELERY_RESULT_BACKEND: str = "redis://127.0.0.1:6379/1"
+    #
+    # 任务重试：指数退避 + 抖动（Celery 的 retry_backoff / retry_jitter）。
+    # ⚠️ 抖动不是可选项：固定间隔重试会让一批同时失败的任务在**同一时刻**
+    #    再次涌向已经过载的上游（惊群），把"重试"变成"第二波攻击"。
+    CELERY_TASK_MAX_RETRIES: int = 3
+    # 卡死的任务会一直占着 worker，所以要设上限。
+    # 当前最大语料（102 chunks）实测约 40 秒跑完，300 秒留足余量。
+    CELERY_TASK_SOFT_TIME_LIMIT: int = 300
 
     # =======================================================================
     # 文件上传与文档处理（Sprint 2 使用）
@@ -197,11 +299,27 @@ class Settings(BaseSettings):
         default_factory=lambda: [".pdf", ".docx", ".txt", ".md"]
     )
 
+    # --- 网址抓取（校园通知场景）---
+    # 单个页面的抓取超时。给得比普通请求宽松：对方站点常常很慢。
+    INGEST_HTTP_TIMEOUT_SECONDS: float = 20.0
+
+    # 单次抓取的字节上限（页面和每个附件各自适用）。
+    # ⚠️ 必须有上限：否则一个指向大文件的 URL 就能把内存吃光。
+    INGEST_MAX_BYTES: int = 20 * 1024 * 1024
+
+    # 一个页面最多顺带导入几个附件。
+    # 校园通知常见「正文 + 3~5 个附件」，给到 10 够用；
+    # 再多就是异常页面（比如整页都是附件列表），该手工处理。
+    INGEST_MAX_ATTACHMENTS: int = 10
+
+    # 抓取时使用的 User-Agent。
+    # ⚠️ 如实说明自己是谁，不要伪装成浏览器 —— 这是抓取的礼貌边界。
+    INGEST_USER_AGENT: str = "EnterpriseCopilot/0.1 (knowledge-base importer)"
+
     # --- 文本切分（RAG 的前置步骤）---
     # 单个 chunk 的目标字符数。中文按字符计（中文没有空格可分词）。
     # 500 字符远未触及 bge-m3 的 8192 token 上限，留足余量。
     CHUNK_SIZE: int = 500
-
     # 相邻 chunk 的重叠字符数。
     # 为什么必须重叠：一个句子被从中间切断时，两半的语义都不完整。
     # 重叠保证跨边界的信息至少在一个 chunk 里是完整的。
@@ -368,6 +486,21 @@ class Settings(BaseSettings):
                 f"{self.CHUNK_SIZE - self.CHUNK_OVERLAP} 个字符，会陷入死循环"
             )
 
+        # --- Agent 相关（Sprint 4）---
+        # 同样是「两个字段之间」的关系，所以放在这里而不是 field_validator。
+        if self.AGENT_MAX_STEPS <= 0:
+            problems.append(f"AGENT_MAX_STEPS 必须为正数，当前为 {self.AGENT_MAX_STEPS}")
+
+        if self.AGENT_RECURSION_LIMIT <= 2 * self.AGENT_MAX_STEPS:
+            problems.append(
+                f"AGENT_RECURSION_LIMIT({self.AGENT_RECURSION_LIMIT}) 必须大于 "
+                f"2 * AGENT_MAX_STEPS({self.AGENT_MAX_STEPS})"
+                f"={2 * self.AGENT_MAX_STEPS}：每一步 Agent 循环 = 模型调用 + "
+                f"工具调用 = 2 个 superstep，配小了会在到达业务上限之前"
+                f"就被框架抛 GraphRecursionError，用户看到 500 而不是"
+                f"「信息不足」的正常回答"
+            )
+
         # --- 环境相关的约束 ---
         if self.JWT_SECRET_KEY in ("", "CHANGE_ME"):
             problems.append("JWT_SECRET_KEY 未配置，请在 backend/.env 中设置")
@@ -380,6 +513,15 @@ class Settings(BaseSettings):
                 problems.append("EMBEDDING_API_KEY 未配置（生产环境必需）")
             if self.APP_DEBUG:
                 problems.append("生产环境不应开启 APP_DEBUG")
+
+            # ⚠️ Redis 关闭时**限流与 token 吊销都完全不生效**，而且不报错。
+            #    这是"静默降级"，比启动失败危险得多 —— 宁可起不来。
+            if not self.REDIS_ENABLED:
+                problems.append(
+                    "REDIS_ENABLED 为 False（生产环境必需）："
+                    "关闭时限流与 refresh token 吊销都不会生效，"
+                    "而且不会有任何报错。请配置 Redis 后开启。"
+                )
 
         if problems:
             detail = "\n".join(f"  - {p}" for p in problems)

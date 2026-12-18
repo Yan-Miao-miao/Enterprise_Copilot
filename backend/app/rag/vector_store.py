@@ -59,7 +59,20 @@ PREFETCH_MULTIPLIER = 2
 #
 # 用法：换 embedding 模型、改切分参数、改向量结构时都递增它，
 #       然后跑 backend/scripts/reindex.py 重新处理所有文档。
-SCHEMA_VERSION = "v2"
+#
+# v3（多租户改造 P2）：payload 新增 `project_id`，且**所有检索都按它过滤**。
+#     为什么这算"结构变更"、要递增版本：
+#         老 v2 的点没有 `project_id` 字段，带过滤条件的检索**一条都命中不了** ——
+#         不报错，只是知识库看起来"空了"。
+#         递增版本号让新老 collection 用不同名字共存：老库原样保留（可回退），
+#         新库从空开始，跑一次 reindex 填充。代价只是时间（embedding 免费）。
+SCHEMA_VERSION = "v3"
+
+# payload 里表示「这条向量属于哪个项目」的字段名。
+#
+# ⚠️ 它是**隔离的唯一依据**：检索时用它过滤，删项目时用它清理。
+#    改名等于让所有历史向量失效，所以定下来就别动。
+PROJECT_FIELD = "project_id"
 
 
 class VectorStore(Protocol):
@@ -69,15 +82,18 @@ class VectorStore(Protocol):
         chunks: list[Chunk],
         vectors: list[list[float]],
         *,
+        project_id: int,
         filename: str,
         sparse_vectors: list[qm.SparseVector] | None = None,
     ) -> None: ...
     async def delete_by_document(self, document_id: int) -> None: ...
+    async def delete_by_project(self, project_id: int) -> None: ...
     async def search(
         self,
         vector: list[float],
         limit: int,
         *,
+        project_id: int,
         sparse_vector: qm.SparseVector | None = None,
     ) -> list[ScoredPayload]: ...
     async def close(self) -> None: ...
@@ -153,6 +169,7 @@ class QdrantVectorStore:
                 if has_sparse:
                     self._ensured = True
                     self._sparse_ready = True
+                    await self._ensure_project_index()
                     return
                 # 兜底：同名却是旧结构。实测 Qdrant 不支持给已有的、
                 # 只有稠密向量的 collection 补稀疏字段
@@ -189,9 +206,44 @@ class QdrantVectorStore:
 
             self._ensured = True
             self._sparse_ready = True
+            await self._ensure_project_index()
 
         except Exception as e:
             raise VectorStoreError(f"创建 collection 失败: {self.collection_name}") from e
+
+    async def _ensure_project_index(self) -> None:
+        """给 `project_id` 建 payload 索引（幂等）。
+
+        ============= 为什么必须有这个索引 =============
+
+        Qdrant 的过滤**没有索引也能工作**，只是退化成全量扫描。
+        现在数据量小、感觉不到；但每次问答都要扫全库，
+        项目一多就是线性变慢 —— 而这种变慢不会报错，
+        只会让人觉得"最近怎么越来越慢"。
+
+        更重要的一点：Qdrant 对**未建索引的字段**做过滤时，
+        在分片/大规模场景下行为与有索引时不完全一致（可能漏召回）。
+        建了索引，过滤语义才是明确的。
+
+        ============= 为什么忽略失败 =============
+
+        索引创建失败（例如权限、或已存在且结构不同）不该让整个服务起不来 ——
+        检索仍然能用，只是慢一些。所以只记警告。
+        但**检索的正确性不依赖这个索引**（过滤条件本身照常生效），
+        所以这里降级是安全的。
+        """
+        try:
+            await self._client.create_payload_index(
+                collection_name=self.collection_name,
+                field_name=PROJECT_FIELD,
+                field_schema=qm.PayloadSchemaType.INTEGER,
+            )
+        except Exception:  # noqa: BLE001
+            # 已存在时 Qdrant 会报错，这是最常见的情况，不必惊动。
+            logger.debug(
+                "project_id 索引已存在或创建失败（不影响检索正确性）",
+                collection=self.collection_name,
+            )
 
     # -----------------------------------------------------------------------
     # 写入
@@ -201,6 +253,7 @@ class QdrantVectorStore:
         chunks: list[Chunk],
         vectors: list[list[float]],
         *,
+        project_id: int,
         filename: str,
         sparse_vectors: list[qm.SparseVector] | None = None,
     ) -> None:
@@ -232,6 +285,9 @@ class QdrantVectorStore:
                         "chunk_index": c.index,
                         "text": c.text,
                         "filename": filename,
+                        # ⚠️ 必须写进去：检索按它过滤。漏了的话这条向量
+                        #    会**永远检索不到**（不是报错，是静默消失）。
+                        PROJECT_FIELD: project_id,
                     },
                 )
             )
@@ -239,8 +295,9 @@ class QdrantVectorStore:
         await self._client.upsert(self.collection_name, points=points)
 
         logger.debug(
-            "upsert 完成: collection=%s, %d 条",
+            "upsert 完成: collection=%s, project=%s, %d 条",
             self.collection_name,
+            project_id,
             len(points),
         )
 
@@ -256,6 +313,27 @@ class QdrantVectorStore:
 
         logger.info("已删除文档向量", document_id=document_id)
 
+    async def delete_by_project(self, project_id: int) -> None:
+        """删掉一个项目下的**全部**向量。
+
+        为什么要单独一个方法（而不是逐个 document 删）：
+            删项目时，数据库里那份文档清单未必等于向量库里的实际情况 ——
+            如果曾经出现过孤儿向量（文档记录已删、向量还在），
+            按 document 列表逐个删就会**漏掉它们**，而这些残留会继续
+            被检索命中（只要 project_id 对得上），且无从清理。
+            按 project_id 删是"以向量库自己的账为准"，一定删干净。
+        """
+        if not await self._client.collection_exists(self.collection_name):
+            return
+        await self._client.delete(
+            self.collection_name,
+            points_selector=Filter(must=[
+                FieldCondition(key=PROJECT_FIELD, match=MatchValue(value=project_id))
+            ])
+        )
+
+        logger.info("已删除项目全部向量", project_id=project_id)
+
     async def close(self) -> None:
         await self._client.close()
 
@@ -267,9 +345,22 @@ class QdrantVectorStore:
         vector: list[float],
         limit: int,
         *,
+        project_id: int,
         sparse_vector: qm.SparseVector | None = None,
     ) -> list[ScoredPayload]:
-        """检索。
+        """在**某个项目内**检索。
+
+        ============= 为什么 project_id 是必填的 =============
+
+        ⚠️ 它**没有默认值**，这是有意的：漏传会直接 `TypeError`，
+           在开发时就炸，而不是上线后静默地把别人的内容捞出来。
+
+        「逻辑隔离」这种方案最典型的翻车方式，就是某个新代码路径忘了带
+        过滤条件 —— 而症状只是"怎么搜出来别的项目的东西"，
+        不报错、不崩溃，极难定位。把参数设成必填，让编译器/解释器
+        替我们守住这条线，比写注释提醒可靠得多。
+
+        这也是项目一贯的做法：能靠类型/签名防住的错误，不靠纪律。
 
         传了 sparse_vector 就走**混合检索**：稠密和稀疏各取一批候选，
         由 Qdrant 用 RRF 融合。
@@ -279,9 +370,22 @@ class QdrantVectorStore:
             实数（实测有 1.3863）。直接相加需要先归一化，而归一化方式
             本身又要调参。RRF 只看**名次**：`Σ 1/(k + rank)`，零调参、
             也不需要两边可比。工程上最省心。
+
+        ⚠️ 过滤条件对**两路候选都生效**（见下面 prefetch 的 filter 参数）。
+           只给最终结果加过滤是不够的：那会让候选池里塞满别的项目的内容，
+           把真正相关的挤出去，然后才被过滤掉 —— 表现为"检索质量莫名变差"。
         """
         if not await self._client.collection_exists(self.collection_name):
             return []
+
+        # 隔离条件：这一条贯穿本次检索的所有分支（稠密 / 混合）。
+        project_filter = Filter(
+            must=[
+                FieldCondition(
+                    key=PROJECT_FIELD, match=MatchValue(value=project_id)
+                )
+            ]
+        )
 
         if sparse_vector is not None and sparse_vector.indices and self._sparse_ready:
             prefetch_limit = max(limit * PREFETCH_MULTIPLIER, limit)
@@ -289,24 +393,29 @@ class QdrantVectorStore:
                 self.collection_name,
                 prefetch=[
                     qm.Prefetch(
-                        query=vector, using=DENSE_VECTOR_NAME, limit=prefetch_limit
+                        query=vector, using=DENSE_VECTOR_NAME, limit=prefetch_limit,
+                        filter=project_filter,
                     ),
                     qm.Prefetch(
                         query=sparse_vector, using=SPARSE_VECTOR_NAME,
-                        limit=prefetch_limit,
+                        limit=prefetch_limit, filter=project_filter,
                     ),
                 ],
                 query=qm.FusionQuery(fusion=qm.Fusion.RRF),
+                query_filter=project_filter,
                 limit=limit,
             )
         else:
             # 没有稀疏向量（或 collection 还没有稀疏字段）-> 退回纯稠密。
             # 这是一条**真实的降级路径**：编码器出问题、或旧 collection
             # 还没重建时，检索仍然可用，只是退化成纯语义检索。
+            #
+            # ⚠️ 降级的是"检索方式"，**不是隔离** —— 项目过滤在两条路上都在。
             res = await self._client.query_points(
                 self.collection_name,
                 query=vector,
                 using=DENSE_VECTOR_NAME,
+                query_filter=project_filter,
                 limit=limit,
             )
 

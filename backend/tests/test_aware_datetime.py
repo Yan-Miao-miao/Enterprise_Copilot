@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import AwareDateTime
 from app.models.document import Document
 from app.models.user import User
+from tests.helpers import make_document
 
 VALID_HASH = "$2b$12$" + "x" * 53
 
@@ -61,22 +62,9 @@ async def _reload(db_session: AsyncSession, obj: T) -> T:
 
 
 async def _make_document(db_session: AsyncSession) -> Document:
-    user = User(username=f"u_{uuid4().hex[:8]}", password_hash=VALID_HASH)
-    db_session.add(user)
-    await db_session.commit()
-    await db_session.refresh(user)
-
-    doc = Document(
-        filename="a.pdf",
-        stored_path=f"uploads/{uuid4().hex}.pdf",
-        content_type="application/pdf",
-        size_bytes=1,
-        checksum=uuid4().hex,
-        uploaded_by=user.id,
-    )
-    db_session.add(doc)
-    await db_session.commit()
-    return doc
+    # 引入 projects 之后，文档必须挂在某个项目下（project_id 非空）。
+    # 构造细节收在 tests/helpers.py，改模型时只改那一处。
+    return await make_document(db_session)
 
 
 # ---------------------------------------------------------------------------

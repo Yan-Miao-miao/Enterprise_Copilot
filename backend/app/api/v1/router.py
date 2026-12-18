@@ -7,7 +7,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import health, auth, admin, documents, search, chat
+from app.api.v1 import health, auth, admin, projects, documents, search, chat
 
 api_router = APIRouter()
 
@@ -21,6 +21,11 @@ api_router.include_router(health.router)
 api_router.include_router(auth.router)
 
 api_router.include_router(admin.router)
+
+# 项目必须排在文档之前注册 —— 目前两条路径不冲突（/projects vs /documents），
+# 但顺序写对能避免将来加了 /projects/{id}/documents 之类嵌套路由时出现
+# 「被 /{document_id} 抢先匹配」这种极难排查的问题。
+api_router.include_router(projects.router)
 
 api_router.include_router(documents.router)
 

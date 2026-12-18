@@ -15,8 +15,10 @@ class ConversationRepository:
     # -----------------------------------------------------------------------
     # 会话
     # -----------------------------------------------------------------------
-    async def create(self, *, user_id: int, title: str = "") -> Conversation:
-        conv = Conversation(user_id=user_id, title=title[:200])
+    async def create(
+        self, *, user_id: int, project_id: int, title: str = ""
+    ) -> Conversation:
+        conv = Conversation(user_id=user_id, project_id=project_id, title=title[:200])
         self.db.add(conv)
         await self.db.commit()
         await self.db.refresh(conv)
@@ -25,10 +27,33 @@ class ConversationRepository:
     async def get_by_id(self, conversation_id: int) -> Conversation | None:
         return await self.db.get(Conversation, conversation_id)
 
+    async def list_by_project(
+        self, project_id: int, *, limit: int = 20, offset: int = 0
+    ) -> list[Conversation]:
+        """列出某**项目**的会话，最近更新的在前。
+
+        ⚠️ 按项目而不是按用户：同一个用户的两个项目之间也要互不可见，
+           否则切项目时看到的还是上一个项目的对话。
+           排序用 updated_at（最近聊过的在前）+ id 兜底（时间相同时顺序稳定）。
+        """
+        stmt = (
+            select(Conversation)
+            .where(Conversation.project_id == project_id)
+            .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list((await self.db.execute(stmt)).scalars().all())
+
     async def list_by_user(
         self, user_id: int, *, limit: int = 20, offset: int = 0
     ) -> list[Conversation]:
-        """列出某用户的会话，最近更新的在前。"""
+        """列出某用户的会话，最近更新的在前。
+
+        ⚠️ 现在接口层已经改成按项目列（`list_by_project`）。本方法保留，
+           但**不该再被接口调用** —— 它会把用户所有项目混在一起。
+           留着是因为历史数据迁移脚本可能用到。
+        """
         stmt = (
             select(Conversation)
             .where(Conversation.user_id == user_id)
@@ -55,6 +80,27 @@ class ConversationRepository:
         )
         await self.db.commit()
         return result.rowcount > 0
+
+    async def delete_by_project(self, project_id: int) -> int:
+        """删掉一个项目下的**全部**会话与消息，返回删掉的会话数。
+
+        ⚠️ 顺序同样是「先消息、后会话」：消息表刻意没有级联，
+           直接删会话会撞外键（见 `delete` 的说明）。
+           而且必须用**一条 DELETE ... WHERE conversation_id IN (...)**
+           而不是逐个会话删 —— 逐个删在会话多时是一串往返，
+           而且中途失败会留下"删了一半"的状态。
+        """
+        conversation_ids = select(Conversation.id).where(
+            Conversation.project_id == project_id
+        )
+        await self.db.execute(
+            delete(Message).where(Message.conversation_id.in_(conversation_ids))
+        )
+        result = await self.db.execute(
+            delete(Conversation).where(Conversation.project_id == project_id)
+        )
+        await self.db.commit()
+        return int(result.rowcount or 0)
 
     async def touch(self, conversation_id: int) -> None:
         """更新会话的 updated_at（让它在列表里排到最前）。
@@ -88,12 +134,16 @@ class ConversationRepository:
         role: str,
         content: str,
         sources: list | None = None,
+        tool_calls: list | None = None,
     ) -> Message:
         msg = Message(
             conversation_id=conversation_id,
             role=role,
             content=content,
             sources=sources,
+            # Agent 模式的工具调用轨迹（Sprint 4）。rag 模式传 None ——
+            # None 表示"这个概念不适用"，与"确实调用了 0 次工具"（空列表）不同。
+            tool_calls=tool_calls,
         )
         self.db.add(msg)
         await self.db.commit()

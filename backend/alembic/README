@@ -1,0 +1,95 @@
+数据库迁移（Alembic）
+====================
+
+Sprint 5 Step 5.1 引入。在此之前表是 `Base.metadata.create_all` 建的 ——
+它只会「创建不存在的表」，**不会修改已有表结构**，所以一旦有真实数据
+就不能再靠它改 schema（Sprint 4 加 `messages.tool_calls` 是手工 ALTER 的，
+现在这个既成事实已被基线覆盖，`alembic check` 确认结构一致）。
+
+
+常用命令
+--------
+
+全部命令都在 `backend/` 目录下执行（`alembic.ini` 在那里）：
+
+    # 看当前库停在哪个版本
+    ..\.venv\Scripts\python.exe -m alembic current
+
+    # 建表到最新（空库用这个）
+    ..\.venv\Scripts\python.exe -m alembic upgrade head
+
+    # ★ 最有用的一条：库结构和模型对不上吗？
+    #   没有输出"New upgrade operations detected"就是一致的。
+    #   它比"跑一遍迁移"更能发现问题 —— 迁移跑过不代表结构对。
+    ..\.venv\Scripts\python.exe -m alembic check
+
+    # 改了 app/models 之后生成新迁移
+    ..\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "说明"
+
+    # 回滚一步 / 全部
+    ..\.venv\Scripts\python.exe -m alembic downgrade -1
+    ..\.venv\Scripts\python.exe -m alembic downgrade base
+
+
+⚠️ 四条必须知道的规矩
+----------------------
+
+1. **数据库地址不在 `alembic.ini` 里，由 `env.py` 从 `app.core.config.settings` 读。**
+   想临时指向别的库，用环境变量覆盖：
+       $env:DATABASE_URL="sqlite+aiosqlite:///./data/tmp.db"
+   这样"迁移改的库"和"应用连的库"必然一致，不靠人记得同步。
+
+2. **`alembic.ini` 必须保持纯 ASCII。**
+   Alembic 用 `encoding="locale"` 读它（`alembic/util/compat.py`），
+   在 zh-CN Windows 上就是 GBK —— 里面写一个中文注释就会
+   `UnicodeDecodeError` 崩掉，而且报错指向 configparser，很难一眼看出原因。
+   实测踩过。中文说明请写在本文件或 `env.py` 里（它们是按 UTF-8 读的）。
+
+3. **autogenerate 的自定义类型不会自动 import。**
+   本项目所有时间列都用 `AwareDateTime`（`app/core/db.py` 的 TypeDecorator），
+   autogenerate 会把它渲染成 `app.core.db.AwareDateTime(...)` 却**不加 import**，
+   直接 `upgrade` 会 `NameError`。
+   已统一改成 `sa.DateTime(timezone=True)`（DDL 完全一致）——
+   迁移文件应当是冻结的快照，不该依赖会演进的应用代码。
+   **每次 autogenerate 后都要检查这一点。**
+
+4. **生成完必须人工过一遍。** autogenerate 不检测：约束改名、部分类型变化、
+   数据迁移。而且它只反映"模型与库的差"，不理解你的意图。
+
+   ⚠️ 特别小心**基线那次**的教训：如果对着**已有的库**跑 autogenerate，
+   因为库和模型已经一致，生成出来的是**空迁移** —— 它在空库上什么表都建不出来。
+   基线必须对着**空库**生成（`DATABASE_URL` 指向一个不存在的文件）。
+
+
+基线是怎么来的（可复现）
+------------------------
+
+    cd backend
+    $env:DATABASE_URL="sqlite+aiosqlite:///./data/baseline_tmp.db"   # 一个空库
+    ..\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "baseline: Sprint 0-4 schema"
+    # 人工审：改成 sa.DateTime(timezone=True)（见规矩 3）
+    Remove-Item Env:\DATABASE_URL; Remove-Item data\baseline_tmp.db
+
+已有数据的库**不要**跑 upgrade，而是标记为已应用：
+
+    ..\.venv\Scripts\python.exe -m alembic stamp head
+
+（`upgrade` 会尝试建表，在已有库上报 "table already exists"；
+ `stamp` 只写版本号、不碰结构。）
+
+
+与 `create_all` 的关系
+----------------------
+
+`app/core/db.py::init_db` 里的 `create_all` **暂时保留**：
+测试（`tests/conftest.py`）就是用它建表的，删掉会让 1000+ 条测试全红。
+
+于是现在有**两个**建表来源，这是有意的过渡状态：
+    - 测试 / 本地临时库：`create_all`（快，够用）
+    - 正式迁移：Alembic
+
+⚠️ 两者会漂移：`create_all` 用的是模型，Alembic 用的是迁移文件，
+   而迁移文件是**冻结的快照**。所以改了模型必须生成迁移，
+   否则"测试全绿但迁移建出的表不一样"。
+**用 `alembic check` 定期检查这一点。**
+（何时让测试也走 Alembic，留给 Step 5.6 决定。）

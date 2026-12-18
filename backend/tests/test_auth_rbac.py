@@ -66,7 +66,12 @@ async def test_admin_can_access_admin_endpoint(
     resp = await client.get(ADMIN_USERS_URL, headers=_auth(token))
 
     assert resp.status_code == 200
-    assert isinstance(resp.json(), list)
+    # ⚠️ P6 起改成**分页结构**（{items,total,limit,offset}），不再是裸数组 ——
+    #    裸数组没法算页码：前端只能靠"这页满了没满"猜有没有下一页，
+    #    而正好整除时会多出一页空的。
+    body = resp.json()
+    assert isinstance(body["items"], list)
+    assert isinstance(body["total"], int)
 
 
 async def test_superadmin_can_access_admin_endpoint(
@@ -170,7 +175,7 @@ async def test_admin_users_list_contains_all_users(
     resp = await client.get(ADMIN_USERS_URL, headers=_auth(admin_token))
 
     assert resp.status_code == 200
-    usernames = {u["username"] for u in resp.json()}
+    usernames = {u["username"] for u in resp.json()["items"]}
     assert {"list_a", "list_b", "list_admin"} <= usernames
 
 
@@ -194,7 +199,7 @@ async def test_admin_users_list_ordered_by_id(
 
     resp = await client.get(ADMIN_USERS_URL, headers=_auth(token))
 
-    ids = [u["id"] for u in resp.json()]
+    ids = [u["id"] for u in resp.json()["items"]]
     assert ids == sorted(ids)
 
 

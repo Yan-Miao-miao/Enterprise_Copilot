@@ -1,0 +1,119 @@
+# Sprint 5 的中间件编排。
+#
+# ⚠️ 这里**只起中间件，不起应用**（见 docs/sprint5_design.md D5-2）：
+#     应用与 Celery worker 在本 Sprint 仍以本机进程运行（uvicorn / celery），
+#     到 Sprint 6 再容器化。理由：应用进容器会引入"改代码 → 重建镜像"的循环，
+#     在本 Sprint 只会拖慢迭代；而那部分工作（多阶段构建、非 root 用户、
+#     配置注入）本来就是 Sprint 6「部署」的主题。
+#
+# 用法：
+#     docker compose up -d
+#     docker compose ps          # 四个服务都应是 healthy
+#     docker compose logs -f mysql
+#     docker compose down        # 停掉但保留数据卷
+#     docker compose down -v     # ⚠️ 连数据一起删（MySQL 里的数据会没）
+#
+# ⚠️ 端口映射到宿主机是**有意的**：本机直接跑 uvicorn / pytest 时要连它们。
+#     生产环境应当去掉 ports，改为只在内网互相访问。
+
+services:
+  # ---------------------------------------------------------------------------
+  # MySQL —— 关系型数据（Sprint 5 从 SQLite 迁过来）
+  # ---------------------------------------------------------------------------
+  mysql:
+    image: mysql:8.4
+    container_name: ec-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: enterprise_copilot
+      MYSQL_USER: copilot
+      MYSQL_PASSWORD: copilot
+    # ⚠️ 字符集必须显式指定 utf8mb4。
+    #    漏了的话中文会变问号，而且**只在写入时才暴露**（建表、连上都不报错）。
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      # ⚠️ MySQL 启动要十几秒。没有 healthcheck 的话 depends_on 只等"容器启动"，
+      #    消费方会在它可用之前就连过去 —— 表现是"任务偶发失败、重启就好"，
+      #    属于最难查的一类问题。
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    # Docker Desktop 的 AutoStart=False（实测），重启电脑后不会自动起来。
+    # 带 restart 策略的话，下次手动启动 Docker Desktop 时容器会自动恢复。
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Redis —— 限流计数 / refresh token 黑名单 / Celery result backend
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: ec-redis
+    ports:
+      - "6379:6379"
+    # 持久化：黑名单丢了会导致"已用过的 refresh token 又能用了"，
+    # 这属于安全问题，不该因为重启就消失。
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # RabbitMQ —— Celery 的 broker（15672 是管理界面）
+  # ---------------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: ec-rabbitmq
+    ports:
+      - "5672:5672"     # AMQP
+      - "15672:15672"   # 管理界面 http://127.0.0.1:15672 （guest/guest）
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Qdrant —— 从本地嵌入式模式换成 server 模式
+  #
+  # ⚠️ 这一换顺带解决一个反复咬人的约束：local 模式**同一存储目录只允许一个
+  #    client**（跑测试要隔离目录、reindex 必须先停后端、评测起服务会撞锁 500）。
+  #    server 模式没有这个限制。详见 docs/sprint5_design.md D5-10。
+  # ---------------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ec-qdrant
+    ports:
+      - "6333:6333"     # HTTP / dashboard
+      - "6334:6334"     # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      # Qdrant 镜像里没有 curl/wget，用 bash 的 /dev/tcp 探测端口。
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  mysql_data:
+  redis_data:
+  rabbitmq_data:
+  qdrant_data:

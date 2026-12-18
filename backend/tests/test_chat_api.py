@@ -50,8 +50,12 @@ class FakeStore:
 
     def __init__(self, hits: list[ScoredPayload] | None = None) -> None:
         self.hits = hits if hits is not None else DEFAULT_HITS
+        # 记下每次检索用的项目 id —— 用来断言「接口传下来的作用域
+        # 真的流到了存储层」，这是隔离链路上最容易断的一环。
+        self.searched_projects: list[int] = []
 
-    async def search(self, vector, limit, *, sparse_vector=None):
+    async def search(self, vector, limit, *, project_id: int, sparse_vector=None):
+        self.searched_projects.append(project_id)
         return self.hits[:limit]
 
 

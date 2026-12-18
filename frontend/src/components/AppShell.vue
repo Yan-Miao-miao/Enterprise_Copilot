@@ -9,9 +9,36 @@
       <nav class="nav">
         <router-link to="/documents" class="nav-item" active-class="active">文档库</router-link>
         <router-link to="/chat" class="nav-item" active-class="active">智能问答</router-link>
+        <router-link to="/projects" class="nav-item" active-class="active">项目</router-link>
+        <!-- 管理入口只对 admin / superadmin 显示。
+             ⚠️ 这只是体验：真正的拦截在后端 require_role。
+                隐藏入口不等于安全，但能避免普通用户点进一个必然 403 的页面。 -->
+        <router-link
+          v-if="isAdmin"
+          to="/admin"
+          class="nav-item"
+          active-class="active"
+        >
+          管理
+        </router-link>
       </nav>
 
       <div class="spread" style="gap: 14px">
+        <!-- 项目切换器：当前操作的作用域。
+             资料和对话都按它隔离 —— 切了它，两边的数据都跟着换。 -->
+        <label v-if="projects.items.length" class="project-switch" title="切换项目">
+          <span class="project-label">项目</span>
+          <select
+            class="project-select"
+            :value="projects.currentId ?? ''"
+            @change="onSwitch"
+          >
+            <option v-for="p in projects.items" :key="p.id" :value="p.id">
+              {{ p.name }}（{{ p.document_count }}）
+            </option>
+          </select>
+        </label>
+
         <span class="muted" v-if="auth.user">
           {{ auth.user.username }}
           <span class="role">{{ auth.user.role }}</span>
@@ -30,13 +57,39 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { auth, loadMe, logout } from '../api/store'
+import {
+  auth,
+  loadMe,
+  loadProjects,
+  logout,
+  projects,
+  selectProject,
+} from '../api/store'
 
 const router = useRouter()
 
-onMounted(loadMe)
+// 是否显示「管理」入口。与后端 core/roles.py 的 ADMIN_ROLES 一致。
+const isAdmin = computed(() =>
+  ['admin', 'superadmin'].includes(auth.user?.role || ''),
+)
+
+onMounted(async () => {
+  await loadMe()
+  // 项目列表必须在页面加载时就有：切换器和各页面的作用域都依赖它。
+  // 拉取失败不阻断页面 —— 各页面自己的请求会报错，比整页白屏好。
+  try {
+    await loadProjects()
+  } catch {
+    /* 各页面会各自报错 */
+  }
+})
+
+function onSwitch(e) {
+  const id = Number(e.target.value)
+  selectProject(Number.isInteger(id) ? id : null)
+}
 
 function onLogout() {
   logout()
@@ -113,6 +166,30 @@ function onLogout() {
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 11px;
+}
+
+.project-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.project-label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.project-select {
+  max-width: 200px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.project-select:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 
 .topbar .spread {

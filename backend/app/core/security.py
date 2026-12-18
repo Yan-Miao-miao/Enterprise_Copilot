@@ -25,6 +25,8 @@ from __future__ import annotations
 import bcrypt
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
 from jose import jwt, JWTError
 from app.core.config import settings
 
@@ -140,10 +142,25 @@ ACCESS_TOKEN_EXPIRE = timedelta(minutes = settings.JWT_ACCESS_TOKEN_EXPIRE_MINUT
 REFRESH_TOKEN_EXPIRE = timedelta(days = settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS)
 
 def _create_token(subject: str | int, expires_delta: timedelta, token_type: str) -> str:
-    expire = datetime.now(timezone.utc) + expires_delta
+    """签发一个 JWT。
+
+    ⚠️ `jti` 与 `iat` 是 Sprint 5 Step 5.3b 加的，缺了它们就**无法吊销**：
+
+        jti  这个 token 的唯一标识 —— 黑名单按它记（"这一个"作废）
+        iat  签发时间 —— 家族吊销按它判断（"这个时间之前的全部作废"）
+
+    没有 jti 的话只能拿整个 token 字符串当键，且**无法区分两个内容相同的
+    token**；没有 iat 的话无法在不枚举的情况下吊销一批 token。
+
+    `exp` 用 datetime、`iat` 也用 datetime，python-jose 会编码成数值时间戳，
+    解码回来是 int（秒级）。
+    """
+    now = datetime.now(timezone.utc)
     payload = {
         "sub": str(subject),
-        "exp": expire,
+        "exp": now + expires_delta,
+        "iat": now,
+        "jti": uuid4().hex,
         "type": token_type,
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
@@ -157,9 +174,19 @@ def create_access_token(subject: str | int, expires_delta: timedelta | None = No
         expires_delta = ACCESS_TOKEN_EXPIRE
     return _create_token(subject, expires_delta, "access")
 
-def create_refresh_token(subject: str | int) -> str:
-    """签发 refresh token。有效期比 access token 长得多。"""
-    return _create_token(subject, REFRESH_TOKEN_EXPIRE, "refresh")
+def create_refresh_token(
+    subject: str | int, expires_delta: timedelta | None = None
+) -> str:
+    """签发 refresh token。有效期比 access token 长得多。
+
+    `expires_delta` 一般不用传；它的存在是为了**可测性**：
+    只有能签一个"剩余有效期很短的" refresh token，才能验证
+    "黑名单 TTL 跟着剩余有效期走，而不是写死的天数"
+    （否则刚签发的 token 剩余期恰好等于默认值，两者无法区分）。
+    """
+    if expires_delta is None:
+        expires_delta = REFRESH_TOKEN_EXPIRE
+    return _create_token(subject, expires_delta, "refresh")
 
 def decode_token(token: str, expected_type: str | None = None) -> dict | None:
     """解码并验证 token。失败返回 None，不抛异常（和 verify_password 同一原则）。
@@ -185,3 +212,37 @@ def decode_token(token: str, expected_type: str | None = None) -> dict | None:
     if expected_type is not None and payload.get("type") != expected_type:
         return None
     return payload
+
+
+# ---------------------------------------------------------------------------
+# 从 payload 里取吊销相关的字段（Sprint 5 Step 5.3b）
+#
+# ⚠️ 都做了"字段缺失"的容错：Sprint 5 之前签发的 token 没有 jti / iat，
+#    而它们的有效期最长 7 天 —— 也就是说发布后**一周内**仍会有人拿着
+#    旧格式的 token 来访问。缺字段时按"无法吊销"处理（返回 None），
+#    而不是崩掉；这个过渡期是必须考虑的现实。
+# ---------------------------------------------------------------------------
+def token_jti(payload: dict) -> str | None:
+    """取 token 的唯一标识。旧格式（无 jti）返回 None。"""
+    jti = payload.get("jti")
+    return jti if isinstance(jti, str) and jti else None
+
+
+def token_issued_at(payload: dict) -> int | None:
+    """取签发时间（秒级时间戳）。旧格式（无 iat）返回 None。"""
+    iat = payload.get("iat")
+    return int(iat) if isinstance(iat, (int, float)) else None
+
+
+def token_remaining_seconds(payload: dict) -> int:
+    """token 还剩多少秒过期（已过期返回 0）。
+
+    ⚠️ 黑名单的 TTL 必须用**这个值**，不能写死 7 天：
+       写死的话一个还剩 1 天过期的 token 会在黑名单里多占 6 天，
+       更重要的是"已作废"的语义会错 —— 它本该只在 token 还有效的
+       那段时间里需要被记住。
+    """
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)):
+        return 0
+    return max(0, int(exp - datetime.now(timezone.utc).timestamp()))

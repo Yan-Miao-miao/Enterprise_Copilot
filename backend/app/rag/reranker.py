@@ -54,6 +54,23 @@ import httpx
 
 from app.core.config import settings
 from app.core.exceptions import RerankError
+from app.core.metrics import observe_upstream
+from app.core.retry import is_retryable_status, retry_async
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """重排的失败值不值得重试。
+
+    ⚠️ 判断放在**调用方**：只有它知道上游是谁、错误怎么表示。
+       retry 模块不该 import httpx —— 那样它就被钉死在某个客户端上了。
+
+    - 带 `status_code`（HTTP 层失败）-> 按状态码分类：429/5xx/408 重试，其它 4xx 不重试
+    - 没有 status_code 且原异常是 httpx 的 -> 网络类，通常是瞬时的 -> 重试
+    """
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return is_retryable_status(status)
+    return isinstance(exc.__cause__, httpx.HTTPError)
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -116,6 +133,37 @@ class SiliconFlowReranker:
             timeout=RERANK_TIMEOUT,
         )
 
+    async def _post(self, payload: dict):
+        """发一次请求。
+
+        ⚠️ 不可重试的失败（4xx 里的参数/鉴权错）交给 `_is_transient` 判断，
+           它会立即放行抛出 —— 重试那种错只会把"我们的请求写错了"
+           伪装成偶发故障。
+        """
+        try:
+            resp = await self._client.post(self._url, json=payload)
+        except httpx.HTTPError as exc:
+            # 网络类错误（连不上/超时）：包成 RerankError，但保留原异常链，
+            # 让 `_is_transient` 能通过 __cause__ 认出它是"瞬时的"。
+            raise RerankError(f"重排序请求失败: {exc}") from exc
+
+        if resp.status_code != 200:
+            # ⚠️ 仍然记一次失败指标：rerank 按 input_tokens 计费，
+            #    4xx 也可能已经计过费。
+            observe_upstream("rerank", ok=False)
+            err = RerankError(
+                f"重排序失败 (HTTP {resp.status_code}): {resp.text[:200]}"
+            )
+            # 状态码挂到实例上供 `_is_transient` 判断。
+            # ⚠️ 不新造一个异常子类：`RerankError` 是 AppError，
+            #    新增子类会牵动"异常注册表全量检查"那条测试
+            #    （它要求每个 AppError 子类都在状态码映射里）。
+            #    这里只是一个查询用的属性，不该影响异常体系。
+            err.status_code = resp.status_code
+            raise err
+
+        return resp
+
     async def rerank(
         self, query: str, documents: list[str], *, top_n: int | None = None
     ) -> list[RerankResult]:
@@ -146,16 +194,17 @@ class SiliconFlowReranker:
             payload["top_n"] = top_n
 
         try:
-            resp = await self._client.post(self._url, json=payload)
-        except httpx.HTTPError as exc:
-            # 包一层再抛：调用方只需要知道"重排出问题了"，
-            # 但要保留原始异常（from exc）以便日志里有完整链路。
-            raise RerankError(f"重排序请求失败: {exc}") from exc
-
-        if resp.status_code != 200:
-            raise RerankError(
-                f"重排序失败 (HTTP {resp.status_code}): {resp.text[:200]}"
+            resp = await retry_async(
+                lambda: self._post(payload), label="rerank", retry_if=_is_transient
             )
+        except RerankError:
+            # 重试用尽（或不可重试的失败）—— retry 里已经记过日志，
+            # 这里只补指标。指标要**在最终失败时记一次**，
+            # 而不是每次重试都记，否则次数会被放大成 3 倍。
+            observe_upstream("rerank", ok=False)
+            raise
+
+        observe_upstream("rerank", ok=True)
 
         try:
             body = resp.json()

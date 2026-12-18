@@ -31,6 +31,7 @@ import app.rag.pipeline as pipeline
 from app.core.db import Base, enable_sqlite_foreign_keys
 from app.core.exceptions import DocumentParseError, EmbeddingError, VectorStoreError
 from app.models.document import Document, DocumentStatus
+from app.models.project import Project
 from app.models.user import User
 from app.repositories.document_repository import DocumentRepository
 
@@ -71,9 +72,11 @@ class FakeStore:
         if self.events is not None:
             self.events.append("delete")
 
-    async def upsert(self, chunks, vectors, *, filename: str,
+    async def upsert(self, chunks, vectors, *, project_id: int, filename: str,
                      sparse_vectors=None) -> None:
         self.calls.append(("upsert", len(chunks)))
+        # 记下项目归属有没有正确传下来 —— 漏了的话向量永远检索不到
+        self.project_id = project_id
         # 记下稀疏向量有没有一起写进去 —— 混合检索靠它
         self.sparse_vectors = sparse_vectors
         if self.events is not None:
@@ -152,7 +155,13 @@ async def _make_document(factory, **overrides) -> int:
         db.add(user)
         await db.commit()
         await db.refresh(user)
+        # 引入 projects 之后文档必须挂在某个项目下（project_id 非空）。
+        project = Project(user_id=user.id, name="测试项目")
+        db.add(project)
+        await db.commit()
+        await db.refresh(project)
         doc = Document(
+            project_id=project.id,
             filename="制度.txt",
             stored_path="2026/09/abc.txt",
             content_type="text/plain",
@@ -185,6 +194,24 @@ async def test_success_sets_ready(db_factory, fakes, events) -> None:
     assert doc.status == DocumentStatus.READY
     assert doc.error_message is None
     assert doc.chunk_count > 0
+
+
+async def test_upsert_carries_the_document_project(db_factory, fakes, events) -> None:
+    """写向量时必须带上文档的 project_id（多租户改造 P2）。
+
+    ⚠️ 漏了会怎样：那条向量没有项目归属，带过滤的检索**永远找不到它** ——
+       文档状态是 ready、chunk_count 也正常，但问答就是查不到，
+       而且不报任何错。这是最难排查的一类问题。
+
+    归属取自**数据库记录**（doc.project_id），不是调用方传参：
+    后台任务只拿 document_id，多传一个参数就多一个可能不一致的入口。
+    """
+    doc_id = await _make_document(db_factory)
+
+    await pipeline.process_document(doc_id)
+
+    doc = await _read(db_factory, doc_id)
+    assert fakes["store"].project_id == doc.project_id
 
 
 async def test_status_written_before_each_step(db_factory, fakes, events) -> None:

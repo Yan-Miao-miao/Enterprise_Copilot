@@ -1,0 +1,411 @@
+{
+  "base": "http://127.0.0.1:8128",
+  "user_id": 32,
+  "doc_summary": {
+    "rag": {
+      "answered": 0,
+      "hits": 0,
+      "hit_rate": 0.0,
+      "top1": 0,
+      "refused": 0,
+      "avg_seconds": null,
+      "total_tool_calls": 0,
+      "errors": 10
+    },
+    "agent": {
+      "answered": 10,
+      "hits": 0,
+      "hit_rate": 0.0,
+      "top1": 0,
+      "refused": 0,
+      "avg_seconds": 11.43,
+      "total_tool_calls": 11,
+      "errors": 0
+    }
+  },
+  "business_summary": {
+    "rag": {
+      "value_correct": 0,
+      "used_expected_tool": 0,
+      "n": 4
+    },
+    "agent": {
+      "value_correct": 4,
+      "used_expected_tool": 4,
+      "n": 4
+    }
+  },
+  "doc_rows": [
+    {
+      "id": "leave-01",
+      "q": "年假天数是怎么按司龄划分的？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.59,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.9,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），所以**年假按司龄分档的具体天数**我这边暂时查不到，没法给你准确数字。\n\n建议你稍后再让我重试一次，或者直接查看《员工考勤与休假管理制度》里\"年假\"那一节。\n\n另外提醒一下，如果你想知道的是**你自己**的情况，我可以帮你查两件事（这两个不走知识库，应该不受影响）：\n\n- 你的**年假额度**是多少天（员工档案里）\n- 你**今年已用/剩余**的年假天数（请假记录里）\n\n需要的话告诉我，我马上查。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-02",
+      "q": "当年没休完的年假最晚可以顺延到什么时候？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.57,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.43,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），所以关于「年假顺延」的具体规定我这次没能查到，无法给你准确答案。\n\n建议你稍后再让我查一次，或者直接咨询 HR / 查看员工手册中的年假章节。\n\n如果你还想了解别的，我可以先帮你处理，比如：\n- 查你自己的年假额度（入职日期、司龄对应的天数）\n- 查你今年已用和剩余的年假天数\n\n需要的话告诉我一声。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-03",
+      "q": "连续请病假 10 天，工资按什么比例发？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.65,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 18.8,
+        "answer": "抱歉，知识库检索目前出现故障（EMBEDDING_ERROR），我暂时无法查到公司关于病假工资比例的具体规定，所以不能给你一个可靠的数字。\n\n**建议你这样做：**\n\n1. **稍后重试** —— 这是检索服务临时故障，过一会儿我可以再帮你查一次。\n2. **直接查阅制度原文** —— 病假工资比例通常在《员工手册》或《考勤与休假管理制度》的「病假」章节里，一般会按**连续病假天数**或**司龄**分档（例如 2 天以内、2 天以上、以及是否涉及医疗期），并可能区分「病假工资」与「疾病救济费」。\n3. **咨询 HR** —— 病假工资还受当地最低工资标准（不得低于最低工资的 80% 等）约束，各地口径不同，HR 或薪酬同事能给你最准确的答复。\n\n另外提醒一点：如果你是想确认**自己**今年已请的病假天数或剩余额度，我可以直接帮你查个人请假记录（这个不依赖知识库）。需要的话告诉我一声。\n\n要不要我现在再试一次检索？",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base",
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-04",
+      "q": "婚假有几天？需要在多久之内休完？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.63,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.62,
+        "answer": "抱歉，知识库检索目前出现了技术故障（返回了 EMBEDDING_ERROR），我暂时无法查到公司关于婚假的具体规定。\n\n建议你：\n1. **稍后再问我一次**，故障恢复后我就能帮你查到婚假天数和休假期限；\n2. 或者直接查阅《员工手册》中\"假期管理\"章节，或联系 HR / 你所在部门的行政对接人确认。\n\n另外提醒一下：婚假属于公司制度类信息，我这边只能查制度原文，无法查到个人的婚假使用记录。如果你之后想确认**自己**的请假记录或剩余假期，我可以帮你查。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-05",
+      "q": "女员工产假一共多少天？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.64,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.62,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），我这边没能取到产假天数的规定原文，所以暂时无法给你准确答案。\n\n建议你：\n- 稍后再让我重试一次；\n- 或者直接查阅《员工手册》/人力资源部发布的假期管理规定，也可以问一下 HR 同事。\n\n如果你还想了解其他假期（比如年假、病假、婚假、陪产假）的规定，我可以一并帮你查——不过要等知识库恢复后才能给出有依据的答复。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-06",
+      "q": "配偶的父母去世，员工有丧假吗？几天？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.56,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.9,
+        "answer": "抱歉，知识库检索暂时出了故障（返回了 EMBEDDING_ERROR），我这边没能查到公司关于丧假的具体规定，所以**不能**给你一个可靠的答案。\n\n不过可以说明一点背景，供你参考（**这不是公司制度，请以公司规定为准**）：\n\n- 国家层面的规定（原劳动部《关于国营企业职工请婚丧假和路程假问题的通知》）只明确：职工的**直系亲属**（父母、配偶、子女）死亡时，可给 1–3 天丧假。\n- **配偶的父母（岳父母/公婆）** 是否算在内、给几天，国家规定没有统一明确，通常由**用人单位规章制度**自行规定，各地实践差异较大——有的公司按直系亲属同等对待，有的不给或另设天数。\n\n建议你：\n1. 稍后我再帮你重试一次知识库检索；\n2. 或直接查看员工手册中「休假管理 / 丧假」章节，或咨询 HR / 你的直属主管，确认配偶父母是否在丧假适用范围内及具体天数。\n\n需要我现在再试一次检索吗？",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-07",
+      "q": "全年事假累计上限是多少天？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.59,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 9.86,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），所以这条「全年事假累计上限」的规定我暂时查不到，没法给你准确答案。\n\n建议你稍后再让我重试一次，或者直接查阅《员工考勤与请假管理规定》里关于事假的章节，也可以问一下 HR。\n\n另外提醒一下：如果你想知道的是**你自己今年已经请了多少天事假、还剩多少**，那属于个人记录，我可以直接帮你查——需要的话告诉我一声。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "leave-08",
+      "q": "新入职员工当年的年假天数怎么折算？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.42,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 11.03,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），所以「新入职员工当年年假折算」这条制度我这边暂时查不到，没法给你准确答案。\n\n建议你：\n- 稍后再让我重试一次，或者\n- 直接找 HR / 查阅《员工手册》里的年假章节确认。\n\n另外，如果你想知道的是**你自己**今年的年假额度和已用/剩余天数，我可以直接帮你查（这走的是另一套数据，不受这次故障影响）——需要的话告诉我一声。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "exp-01",
+      "q": "去上海出差，住宿费每晚最多能报销多少？",
+      "expect_doc": "费用报销管理办法.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.58,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 11.16,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），我这边没能查到住宿费报销标准的具体条款，所以**暂时无法确认上海出差每晚的住宿费上限**。\n\n建议你可以：\n1. **稍后再问我一次**，故障恢复后我立刻帮你查；\n2. 或者直接查阅公司《差旅费管理办法》/《费用报销制度》原文，里面通常按城市分档列出住宿标准；\n3. 也可以先问一下你们部门的行政或财务同事，他们一般清楚上海属于哪一档。\n\n另外提醒一下：住宿标准通常按**城市档次**（如一线城市/省会/其他城市）划分，上海一般属于最高档，但具体金额还是要以制度原文为准，我不想凭印象给你一个可能不准的数字。\n\n如果你还有别的问题（比如年假额度、你自己的请假记录），我可以先帮你处理。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    },
+    {
+      "id": "exp-02",
+      "q": "费用发生后多久之内必须提交报销？",
+      "expect_doc": "费用报销管理办法.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.64,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.01,
+        "answer": "抱歉，知识库检索目前出现了故障（返回 EMBEDDING_ERROR），我暂时查不到报销时限的具体规定。\n\n建议你：\n1. **稍后再问我一次**，故障恢复后我立刻帮你查；\n2. 或者直接查阅《财务报销管理制度》相关章节，也可以联系财务部同事确认。\n\n如果你还有其他问题（比如你自己的年假额度、请假记录），我可以先帮你处理。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    }
+  ],
+  "business_rows": [
+    {
+      "id": "B1",
+      "q": "我的年假额度是多少天？",
+      "expect_tool": "get_my_employee_profile",
+      "expect_value": 5,
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.67,
+        "value_correct": false,
+        "used_expected_tool": false
+      },
+      "agent": {
+        "seconds": 2.77,
+        "answer": "你的年假额度是 **5 天/年**。\n\n补充一下你的档案信息：\n- 工号：E0032\n- 部门：财务部\n- 岗位：产品经理\n- 入职日期：2021-09-06\n\n如果你想了解今年已经用了几天、还剩几天，我可以帮你查一下请假记录。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "get_my_employee_profile"
+        ],
+        "tools_ok": true,
+        "steps": 2,
+        "reported_mode": "agent",
+        "value_correct": true,
+        "used_expected_tool": true
+      }
+    },
+    {
+      "id": "B2",
+      "q": "我今年还剩几天年假？",
+      "expect_tool": "query_my_leave_records",
+      "expect_value": 1,
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.52,
+        "value_correct": false,
+        "used_expected_tool": false
+      },
+      "agent": {
+        "seconds": 3.26,
+        "answer": "你今年（2026 年）的年假情况如下：\n\n- **额度**：5 天\n- **已用**：4 天（仅统计已批准的申请）\n- **剩余**：**1 天**\n\n补充说明一下你的 3 条年假申请：\n\n| 日期 | 天数 | 状态 |\n|---|---|---|\n| 2026-04-08 ~ 04-12 | 4 天 | ✅ 已批准（计入已用） |\n| 2026-09-10 ~ 09-12 | 3 天 | ❌ 已驳回（不计入） |\n| 2026-12-01 ~ 12-02 | 2 天 | ⏳ 待审批（不计入） |\n\n⚠️ 提醒一点：12 月那笔 2 天的年假还在**待审批**状态。如果它被批准，你的已用天数会变成 6 天，超出 5 天额度，剩余天数会变成 **-1 天**。建议你留意这笔申请的审批结果，必要时和主管沟通调整。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "query_my_leave_records"
+        ],
+        "tools_ok": true,
+        "steps": 2,
+        "reported_mode": "agent",
+        "value_correct": true,
+        "used_expected_tool": true
+      }
+    },
+    {
+      "id": "B3",
+      "q": "我的工号是多少？",
+      "expect_tool": "get_my_employee_profile",
+      "expect_value": "E0032",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.56,
+        "value_correct": false,
+        "used_expected_tool": false
+      },
+      "agent": {
+        "seconds": 1.88,
+        "answer": "你的工号是 **E0032**。\n\n顺便附上档案里的其他信息：\n- 部门：财务部\n- 岗位：产品经理\n- 入职日期：2021-09-06\n- 年假额度：5 天/年\n\n需要我帮你查一下今年的请假记录或剩余年假天数吗？",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "get_my_employee_profile"
+        ],
+        "tools_ok": true,
+        "steps": 2,
+        "reported_mode": "agent",
+        "value_correct": true,
+        "used_expected_tool": true
+      }
+    },
+    {
+      "id": "B4",
+      "q": "我是哪个部门的？",
+      "expect_tool": "get_my_employee_profile",
+      "expect_value": "财务部",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.48,
+        "value_correct": false,
+        "used_expected_tool": false
+      },
+      "agent": {
+        "seconds": 2.16,
+        "answer": "你是**财务部**的。\n\n补充一下你的档案信息：\n\n- **工号**：E0032\n- **部门**：财务部\n- **岗位**：产品经理\n- **入职日期**：2021-09-06\n- **年假额度**：5 天/年\n\n需要我帮你查一下今年的请假记录或剩余年假天数吗？",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "get_my_employee_profile"
+        ],
+        "tools_ok": true,
+        "steps": 2,
+        "reported_mode": "agent",
+        "value_correct": true,
+        "used_expected_tool": true
+      }
+    }
+  ]
+}

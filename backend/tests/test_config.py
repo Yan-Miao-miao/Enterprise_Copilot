@@ -181,6 +181,115 @@ def test_validate_for_startup_raises_without_jwt_secret() -> None:
         s.validate_for_startup()
 
 
+# ---------------------------------------------------------------------------
+# Redis / 中间件配置（Sprint 5 Step 5.2）
+# ---------------------------------------------------------------------------
+def _redis_db(url: str) -> str:
+    """从 redis URL 里取出 db 号（最后一段）。"""
+    return url.rstrip("/").rsplit("/", 1)[-1]
+
+
+def test_celery_result_backend_uses_a_separate_redis_db() -> None:
+    """⚠️ Celery 的结果与我们自己的 key 必须**分 db**。
+
+    混在同一个 db 里的后果很隐蔽：一次 `FLUSHDB`（清限流计数是很正常的
+    运维动作）会**同时清掉所有异步任务的结果** —— 表现是
+    "任务明明跑完了，状态却查不到"，排查时会绕很远。
+
+    这条测试锁的是那个决定，防止将来有人"顺手统一一下"把它们改回同一个 db。
+    """
+    s = Settings()
+
+    assert _redis_db(s.REDIS_URL) != _redis_db(s.CELERY_RESULT_BACKEND), (
+        f"REDIS_URL={s.REDIS_URL} 与 CELERY_RESULT_BACKEND="
+        f"{s.CELERY_RESULT_BACKEND} 用了同一个 db"
+    )
+
+
+def test_redis_default_is_disabled() -> None:
+    """出厂默认必须是关闭，这样"没装 Redis 也能启动、也能跑测试"（D2）成立。
+
+    ⚠️ 断言的是**声明的字段默认值**，不是 `Settings()` 的当前值 ——
+       后者会被 `backend/.env` 覆盖：将来有人在本地把 Redis 打开，
+       这条测试就会误报，而它想锁的性质（出厂默认安全）其实没变。
+    """
+    assert Settings.model_fields["REDIS_ENABLED"].default is False
+
+
+def test_prod_requires_redis() -> None:
+    """生产环境未启用 Redis -> 拒绝启动。"""
+    s = Settings(APP_ENV="prod", REDIS_ENABLED=False)
+
+    with pytest.raises(RuntimeError, match="REDIS_ENABLED"):
+        s.validate_for_startup()
+
+
+# ---------------------------------------------------------------------------
+# Agent 配置（Sprint 4）
+# ---------------------------------------------------------------------------
+def test_agent_defaults_are_self_consistent() -> None:
+    """默认值必须开箱即用。
+
+    ⚠️ 关键是 recursion_limit 与 max_steps 的关系：
+       每步 Agent 循环 = 模型调用 + 工具调用 = **2 个 superstep**。
+       recursion_limit <= 2 * max_steps 的话，循环还没到业务上限
+       就会先被框架抛 GraphRecursionError —— 用户看到 500，
+       而期望行为是"信息不足"的正常回答。
+    """
+    s = Settings()
+
+    assert s.AGENT_MAX_STEPS > 0
+    assert s.AGENT_TEMPERATURE == 0.0, "工具选择要确定性，不能有随机性"
+    assert s.AGENT_TOOL_RESULT_MAX_CHARS > 0
+    assert s.AGENT_KNOWLEDGE_TOP_N >= 1
+    assert s.AGENT_RECURSION_LIMIT > 2 * s.AGENT_MAX_STEPS
+
+
+@pytest.mark.parametrize(
+    ("max_steps", "recursion_limit"),
+    [
+        (6, 12),  # 恰好等于 2*max_steps -> superstep 不够
+        (6, 8),  # 明显偏小
+        (3, 6),  # 边界：等于 2*max_steps
+    ],
+)
+def test_validate_for_startup_rejects_tight_recursion_limit(
+    max_steps: int, recursion_limit: int
+) -> None:
+    s = Settings(
+        JWT_SECRET_KEY="a-real-key",  # 排除 JWT 那条，聚焦 Agent 参数
+        AGENT_MAX_STEPS=max_steps,
+        AGENT_RECURSION_LIMIT=recursion_limit,
+    )
+
+    with pytest.raises(RuntimeError, match="AGENT_RECURSION_LIMIT"):
+        s.validate_for_startup()
+
+
+@pytest.mark.parametrize("max_steps", [0, -1])
+def test_validate_for_startup_rejects_non_positive_max_steps(max_steps: int) -> None:
+    """步数上限必须为正 —— 0 意味着 Agent 一次都不许决策。"""
+    s = Settings(
+        JWT_SECRET_KEY="a-real-key",
+        AGENT_MAX_STEPS=max_steps,
+        AGENT_RECURSION_LIMIT=100,
+    )
+
+    with pytest.raises(RuntimeError, match="AGENT_MAX_STEPS"):
+        s.validate_for_startup()
+
+
+def test_validate_for_startup_accepts_valid_agent_params() -> None:
+    """合法参数不应误报。"""
+    s = Settings(
+        JWT_SECRET_KEY="a-real-key",
+        AGENT_MAX_STEPS=6,
+        AGENT_RECURSION_LIMIT=20,
+    )
+
+    s.validate_for_startup()
+
+
 def test_get_settings_is_cached() -> None:
     """get_settings 应返回同一个实例（单例）。"""
     assert get_settings() is get_settings()

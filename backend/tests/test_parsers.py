@@ -522,3 +522,31 @@ def test_parse_document_applies_clean_text(tmp_path: Path) -> None:
     p = _write(tmp_path, "a.txt", "Claude\x01Code \u2f00\u952e".encode("utf-8"))
 
     assert parse_document(p) == "Claude Code \u4e00\u952e"
+
+
+# ---------------------------------------------------------------------------
+# 伪空格（&nbsp; / 全角空格）
+# ---------------------------------------------------------------------------
+def test_nbsp_is_normalized_to_plain_space() -> None:
+    """U+00A0 必须被换成普通空格。
+
+    ⚠️ 实测来源：某高校通知页 2934 个字符里有 56 个 U+00A0（1.9%），
+       清洗后**一个都没少** —— 因为 `re.sub(r"[ \\t]{2,}", " ")` 匹配不到它
+       （它既不是空格也不是 tab）。Word 文档里的非断行空格同理。
+
+    影响要说准确：jieba 把 U+00A0 当分隔符（实测两种写法的稀疏编码完全一致），
+    所以**关键词检索不会坏**。真正的代价是 embedding 文本里混入异常字符、
+    引用原文展示时出现奇怪空白 —— 属于「不报错、只是脏」。
+    """
+    cleaned = clean_text("报名\xa0\xa0\xa0起止时间\xa0：\xa02026 年")
+
+    assert "\xa0" not in cleaned
+    assert cleaned == "报名 起止时间 ： 2026 年"
+
+
+def test_full_width_space_is_normalized() -> None:
+    """U+3000（全角空格）同样换成普通空格。"""
+    cleaned = clean_text("第一条\u3000\u3000年假规定")
+
+    assert "\u3000" not in cleaned
+    assert cleaned == "第一条 年假规定"

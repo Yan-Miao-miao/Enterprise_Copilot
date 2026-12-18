@@ -5,6 +5,11 @@ from pydantic import BaseModel, Field
 class SearchRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=500, description="查询内容")
 
+    project_id: int | None = Field(
+        None,
+        description="在哪个项目内检索。不传则用你的默认项目（最早创建的那个）。"
+                    "传了不属于你的项目返回 404。",
+    )
     top_k: int = Field(
         20, ge=1, le=100,
         description="粗排（向量检索）召回条数。设大一些保证召回率，别漏掉正确答案",

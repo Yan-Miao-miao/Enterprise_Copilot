@@ -24,30 +24,40 @@ from app.main import app  # noqa: E402
 
 @pytest.fixture(scope="session", autouse=True)
 def isolate_qdrant(tmp_path_factory: pytest.TempPathFactory) -> None:
-    """把向量库路径指向临时目录，避免与正在运行的开发服务器抢锁。
+    """让测试绝不碰真实向量库（Sprint 5 Step 5.5 起改为**双保险**）。
 
-    ⚠️ 这个 fixture 不是可有可无的：
+    ============= 为什么现在要两条隔离 =============
 
-        Qdrant 本地模式**同一个存储路径只允许一个 client**。默认配置指向
-        backend/data/qdrant，而开发服务器（uvicorn）会一直占着它的锁。
-        只要开发服务器开着，任何真的构造 QdrantVectorStore 的测试都会炸：
+    **路径隔离（local 模式）**：Qdrant 本地模式**同一个存储路径只允许一个
+    client**。默认配置指向 backend/data/qdrant，而开发服务器会一直占着它的锁，
+    于是任何真的构造 QdrantVectorStore 的测试都会炸：
 
-            RuntimeError: Storage folder ...\\backend\\data\\qdrant
-            is already accessed by another instance of Qdrant client.
+        RuntimeError: Storage folder ...\\backend\\data\\qdrant
+        is already accessed by another instance of Qdrant client.
 
-        表现为「测试莫名其妙失败」，而且**只有在开发服务器运行时才复现** ——
-        测试不该依赖这种外部状态。
+    表现为「测试莫名其妙失败」，而且**只有在开发服务器运行时才复现**。
 
-        顺带还有一个更重要的理由：测试绝不该碰开发者真实的向量库目录。
-        万一测试里写了什么破坏性操作，真实数据就没了。
+    **collection 隔离（server 模式，Step 5.5 新增）**：
+    换成远程 Qdrant 之后**路径不再有意义**（服务端有自己的存储），
+    只留路径隔离等于什么都没有 —— 测试会直接读写**真实的 collection**。
+    而测试里会按 document_id 删向量（id 就是 1/2/3 这些真实文档的 id），
+    真数据会被删掉。这正是原来那段注释最担心的事。
 
-    QDRANT_PATH 用绝对路径：resolved_qdrant_path 对绝对路径原样返回，
-    不会再去拼 backend/ 前缀。
+    ⚠️ 代价：server 模式下测试会在真实 Qdrant 里创建一个
+       `*_test` collection。它名字明确、不会被业务读到，**故意不自动删除** ——
+       删除需要异步 client，会给这个 session 级 sync fixture 引入一堆复杂度，
+       而收益只是"少一个空 collection"。
     """
-    original = settings.QDRANT_PATH
+    original_path = settings.QDRANT_PATH
+    original_collection = settings.QDRANT_COLLECTION
+
     settings.QDRANT_PATH = str(tmp_path_factory.mktemp("qdrant"))
+    settings.QDRANT_COLLECTION = f"{original_collection}_test"
+
     yield
-    settings.QDRANT_PATH = original
+
+    settings.QDRANT_PATH = original_path
+    settings.QDRANT_COLLECTION = original_collection
 
 
 @pytest.fixture(scope="session")

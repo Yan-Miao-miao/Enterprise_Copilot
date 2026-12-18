@@ -1,7 +1,12 @@
-"""问答编排：把检索、prompt、大模型、历史串成一次完整的问答。
+"""问答编排（**RAG 模式**）：把检索、prompt、大模型串成一次完整的问答。
 
-这是 Sprint 3 的主干。它做的事情看起来简单，但每一步的顺序和
-失败处理都有讲究，详见 ask() 里的注释。
+这是 Sprint 3 的主干。会话与消息的读写已经抽到
+`app/services/conversation_flow.py`（Agent 模式也要用同一套），
+所以本模块现在只负责**问答算法本身**：
+
+    改写（只为检索） → 两阶段检索 → 无候选则短路 → 拼 prompt → 调模型
+
+每一步的顺序和失败处理都有讲究，详见 ask() 里的注释。
 """
 
 from __future__ import annotations
@@ -11,19 +16,15 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import ConversationNotFoundError, InvalidQuestionError
+from app.core.exceptions import InvalidQuestionError
 from app.core.logging import get_logger
-from app.models.conversation import MessageRole
 from app.rag.llm import LLMProvider
 from app.rag.prompt import REFUSAL_TEXT, build_messages, is_refusal
 from app.rag.query_rewriter import QueryRewriter
-from app.rag.retriever import RetrievedChunk, Retriever
-from app.repositories.conversation_repository import ConversationRepository
+from app.rag.retriever import RetrievedChunk, Retriever, source_refs
+from app.services.conversation_flow import ConversationFlow
 
 logger = get_logger(__name__)
-
-# 会话标题取提问的前多少个字
-TITLE_MAX_CHARS = 30
 
 
 @dataclass
@@ -52,7 +53,9 @@ class ChatService:
         rewriter: QueryRewriter,
     ) -> None:
         self.db = db
-        self.repo = ConversationRepository(db)
+        # 会话与消息统一走 ConversationFlow（与 AgentService 共用）。
+        # 归属校验、读历史的时序、落库顺序都在那里，不再各写一份。
+        self.flow = ConversationFlow(db)
         self.retriever = retriever
         self.llm = llm
         self.rewriter = rewriter
@@ -61,35 +64,32 @@ class ChatService:
         self,
         *,
         user_id: int,
+        project_id: int,
         question: str,
         conversation_id: int | None = None,
         top_k: int | None = None,
         top_n: int | None = None,
     ) -> ChatResult:
-        """回答一个问题，并把这一问一答存进历史。"""
+        """回答一个问题，并把这一问一答存进历史。
+
+        Args:
+            project_id: 检索范围。**必填** —— 见 Retriever.retrieve 的说明。
+        """
         normalized = (question or "").strip()
         if not normalized:
             raise InvalidQuestionError()
 
-        # ---------- 1. 取会话或新建 ----------
-        if conversation_id is None:
-            conv = await self.repo.create(
-                user_id=user_id, title=normalized[:TITLE_MAX_CHARS]
-            )
-        else:
-            conv = await self.repo.get_by_id(conversation_id)
-            # ⚠️ 归属校验：不存在 和 不属于当前用户 都返回同一个异常。
-            #    区分开会泄漏"这个 id 有效"，让人能枚举出系统里的会话。
-            if conv is None or conv.user_id != user_id:
-                raise ConversationNotFoundError()
-
-        # ---------- 2. 读历史（在写入本轮消息**之前**读）----------
-        # 顺序很重要：如果先写 user 消息再读历史，历史里就会包含
-        # 当前问题，模型会看到"用户问了 X"两次。
-        recent = await self.repo.get_messages(
-            conv.id, limit=settings.RAG_HISTORY_ROUNDS * 2
+        # ---------- 1. 取会话或新建（含归属校验）----------
+        conv = await self.flow.resolve(
+            user_id=user_id, project_id=project_id,
+            conversation_id=conversation_id, question=normalized,
         )
-        history = [{"role": m.role, "content": m.content} for m in recent]
+
+        # ---------- 2. 读历史（在写入本轮消息**之前**）----------
+        # 顺序很重要：先写 user 消息再读历史的话，历史里会包含当前问题，
+        # 模型会看到"用户问了 X"两次。ConversationFlow.history 的注释里
+        # 也钉了这条，两个模式都不会写错。
+        history = await self.flow.history(conv.id)
 
         # ---------- 3. 查询改写 ----------
         # 多轮对话里用户常常只说一句指代式追问（「那病假呢？」），
@@ -102,7 +102,7 @@ class ChatService:
 
         # ---------- 4. 检索 ----------
         chunks: list[RetrievedChunk] = await self.retriever.retrieve(
-            search_query, top_k=top_k, rerank=True, top_n=top_n
+            search_query, project_id=project_id, top_k=top_k, rerank=True, top_n=top_n
         )
         top_score = chunks[0].score if chunks else None
 
@@ -143,21 +143,11 @@ class ChatService:
         answer = await self.llm.chat(messages)
 
         # ---------- 7. 存历史 ----------
-        sources = [
-            {
-                "document_id": c.document_id,
-                "chunk_index": c.chunk_index,
-                "filename": c.filename,
-                "score": c.score,
-                "text": c.text,
-            }
-            for c in chunks
-        ]
         return await self._save_and_return(
             conv_id=conv.id,
             question=normalized,
             answer=answer,
-            sources=sources,
+            sources=source_refs(chunks),
             retrieved=len(chunks),
             top_score=top_score,
             refused=is_refusal(answer),
@@ -178,30 +168,19 @@ class ChatService:
     ) -> ChatResult:
         """把这一问一答写库，并返回结果。
 
-        为什么把 user 消息和 assistant 消息分开两次写：
-            界面需要**立即**看到自己的提问（哪怕回答还没生成），
-            而 assistant 消息要等模型返回。分两次写也让"回答生成失败"
-            时用户的问题不至于丢失 —— 虽然当前实现是失败就整体不存，
-            但接口形状已经为流式（先存提问、再逐段补回答）留好了位置。
+        落库本身（含"为什么分两次写"、"为什么 assistant 消息也要存引用"）
+        在 ConversationFlow.save_turn 里，本方法只负责组装返回值。
 
-        ⚠️ 为什么 assistant 消息也要存 sources：
-            排查"答案不对"时，第一件要确认的事就是"当时模型看到了什么"。
-            只存答案的话，事后完全无法复现当时的检索结果 ——
-            文档可能已经被重新处理甚至删除了。
+        ⚠️ rag 模式**不写 tool_calls**（保持 None）：
+           它没有工具调用这个概念，而 None 与空列表语义不同
+           （"不适用" vs "调用了 0 次"）。前端据此决定要不要渲染轨迹区块。
         """
-        await self.repo.add_message(
+        msg = await self.flow.save_turn(
             conversation_id=conv_id,
-            role=MessageRole.USER,
-            content=question,
-        )
-        msg = await self.repo.add_message(
-            conversation_id=conv_id,
-            role=MessageRole.ASSISTANT,
-            content=answer,
+            question=question,
+            answer=answer,
             sources=sources,
         )
-        # 让会话在列表里排到最前
-        await self.repo.touch(conv_id)
 
         return ChatResult(
             conversation_id=conv_id,
@@ -221,6 +200,7 @@ class ChatService:
         self,
         *,
         user_id: int,
+        project_id: int,
         question: str,
         conversation_id: int | None = None,
         top_k: int | None = None,
@@ -241,38 +221,20 @@ class ChatService:
         if not normalized:
             raise InvalidQuestionError()
 
-        if conversation_id is None:
-            conv = await self.repo.create(
-                user_id=user_id, title=normalized[:TITLE_MAX_CHARS]
-            )
-        else:
-            conv = await self.repo.get_by_id(conversation_id)
-            if conv is None or conv.user_id != user_id:
-                raise ConversationNotFoundError()
-
-        recent = await self.repo.get_messages(
-            conv.id, limit=settings.RAG_HISTORY_ROUNDS * 2
+        conv = await self.flow.resolve(
+            user_id=user_id, project_id=project_id,
+            conversation_id=conversation_id, question=normalized,
         )
-        history = [{"role": m.role, "content": m.content} for m in recent]
+        history = await self.flow.history(conv.id)
 
         # 查询改写只用于检索，历史里存的仍是用户原话（同 ask()）
         search_query = await self.rewriter.rewrite(normalized, history)
 
         chunks: list[RetrievedChunk] = await self.retriever.retrieve(
-            search_query, top_k=top_k, rerank=True, top_n=top_n
+            search_query, project_id=project_id, top_k=top_k, rerank=True, top_n=top_n
         )
         top_score = chunks[0].score if chunks else None
-
-        sources = [
-            {
-                "document_id": c.document_id,
-                "chunk_index": c.chunk_index,
-                "filename": c.filename,
-                "score": c.score,
-                "text": c.text,
-            }
-            for c in chunks
-        ]
+        sources = source_refs(chunks)
 
         # 没有候选 -> 短路，不发流（前端收到 meta + delta + done 即可）
         # 注意这里**不按分数短路**，理由同 ask()：元问题的 rerank 分数
@@ -289,28 +251,16 @@ class ChatService:
         return conv.id, messages, sources, len(chunks), top_score, False, search_query
 
     async def save_user_message(self, *, conv_id: int, question: str) -> None:
-        """先把提问落库。
-
-        为什么要抢在生成之前存：模型调用可能失败、用户可能中途关闭页面。
-        先把提问存下来，历史里至少留下"用户问了什么" ——
-        否则用户会看到自己的问题凭空消失。
-        """
-        await self.repo.add_message(
-            conversation_id=conv_id, role=MessageRole.USER, content=question
-        )
+        """先把提问落库（流式路径用，理由见 ConversationFlow）。"""
+        await self.flow.save_user_message(conversation_id=conv_id, question=question)
 
     async def save_assistant_message(
         self, *, conv_id: int, answer: str, sources: list[dict]
     ) -> int:
         """把助手的回答落库，返回消息 id。"""
-        msg = await self.repo.add_message(
-            conversation_id=conv_id,
-            role=MessageRole.ASSISTANT,
-            content=answer,
-            sources=sources,
+        return await self.flow.save_assistant_message(
+            conversation_id=conv_id, answer=answer, sources=sources
         )
-        await self.repo.touch(conv_id)
-        return msg.id
 
     async def answer_stream(self, messages: list[dict]):
         """转发 LLM 的流式输出。
@@ -319,24 +269,3 @@ class ChatService:
         """
         async for piece in self.llm.chat_stream(messages):
             yield piece
-
-    # -----------------------------------------------------------------------
-    # 会话历史
-    # -----------------------------------------------------------------------
-    async def list_conversations(
-        self, *, user_id: int, limit: int = 20, offset: int = 0
-    ) -> list:
-        return await self.repo.list_by_user(user_id, limit=limit, offset=offset)
-
-    async def get_conversation(self, *, user_id: int, conversation_id: int):
-        conv = await self.repo.get_by_id(conversation_id)
-        if conv is None or conv.user_id != user_id:
-            raise ConversationNotFoundError()
-        messages = await self.repo.get_messages(conversation_id)
-        return conv, messages
-
-    async def delete_conversation(self, *, user_id: int, conversation_id: int) -> None:
-        conv = await self.repo.get_by_id(conversation_id)
-        if conv is None or conv.user_id != user_id:
-            raise ConversationNotFoundError()
-        await self.repo.delete(conversation_id)

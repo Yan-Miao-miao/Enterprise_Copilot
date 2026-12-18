@@ -6,10 +6,32 @@ uvicorn[standard]==0.34.0
 pydantic==2.10.4
 pydantic-settings==2.7.0
 
-# --- 数据库（Sprint 0-4 用 SQLite，Sprint 5 换 MySQL）---
+# --- 数据库 ---
+# 应用 2026-10-09 起跑在 MySQL 上（docker compose up -d mysql）。
+# aiosqlite 保留：测试用内存 SQLite（conftest），以及本地回退方案。
 sqlalchemy[asyncio]==2.0.36
 aiosqlite==0.20.0
+# MySQL 异步驱动；PyMySQL 是它带的同步底层（会一并装上）。
+# 一次性迁移脚本用同步的 mysql+pymysql（脚本会自动换算 URL）。
+aiomysql==0.3.2
+# Sprint 5 Step 5.1 起真正投入使用（此前它从 Sprint 0 就躺在依赖里却从没初始化过，
+# 表是 create_all 建的）。用法与四条规矩见 backend/alembic/README
 alembic==1.14.0
+
+# --- 中间件（Sprint 5）---
+# 限流计数 / refresh token 黑名单 / Celery result backend。
+# 只有这三个用途，别扩张（见 docs/sprint5_design.md D5-3）：
+# 不缓存检索结果、不缓存会话 —— 失效策略出错会让用户看到已删除的资料。
+redis==6.4.0
+# 异步任务（Sprint 5 Step 5.4）：把文档处理从进程内 BackgroundTasks
+# 搬到独立 worker。broker 用 RabbitMQ，结果后端复用上面的 Redis（db 1）。
+# ⚠️ Windows 上起 worker 用 `-P solo`（默认 prefork 池在 Windows 上有已知问题）
+celery==5.6.3
+
+# --- 可观测性（Sprint 5 Step 5.7）---
+# 暴露 /metrics 给 Prometheus 抓取。重点指标是 LLM / rerank / embedding
+# 的调用计数 —— "钱花在哪了"的直接窗口（本项目两次因为没意识到在花钱被咬）。
+prometheus-client==0.26.0
 
 # --- 认证与安全（Sprint 1 用）---
 python-jose[cryptography]==3.3.0
@@ -23,7 +45,19 @@ structlog==24.4.0
 
 # --- HTTP 客户端（调 LLM API）---
 httpx==0.28.1
-openai==1.59.6
+# ⚠️ Sprint 4 Step 4.1 从 1.59.6 升到 3.x —— 这是**被动升级**，不是主动追新：
+#    下面的 langchain-openai 硬要求 openai>=2.45.0,<4.0.0（实测读过它的 METADATA）。
+#    langchain-openai 的每一个 1.x 版本都要求 openai>=2.x，没有能留在 1.59.6 的组合。
+#
+#    升级后已用两个真实验证确认现有调用路径未受影响（不是靠推断）：
+#      1. 全量 pytest：782 passed（与升级前条数一致，零回归）
+#      2. scripts/check_models.py：DeepSeek 对话 / Embedding / Rerank 三个服务全通过
+#
+#    本项目有三处用 openai SDK —— 前两处靠上面两个验证覆盖：
+#      app/rag/llm.py      AsyncOpenAI + chat.completions.create
+#      app/rag/embedder.py AsyncOpenAI + embeddings.create
+#      app/rag/reranker.py 用的是 httpx，不碰 openai SDK（不受影响）
+openai==3.24.0
 
 # --- 文档处理与向量库（Sprint 2 用）---
 # 向量库客户端。本地嵌入式模式（QDRANT_MODE=local）不需要 Docker，
@@ -46,6 +80,28 @@ python-multipart==0.0.32
 # 代价是领域词会切错（实测「年假」会被切成「年」+「假」），
 # 所以配了一份 userdict.txt 补领域词，见 app/rag/sparse.py。
 jieba==0.42.1
+
+# --- Agent 编排（Sprint 4）---
+# 为什么用 LangGraph：技术架构设计 §3 与路线图 Sprint 4 都指定了它。
+# 但本项目**只让它做编排**，工具的业务逻辑不依赖它（见 docs/sprint4_design.md 3.2），
+# 这样工具能脱离框架做单元测试，将来换编排层也只改适配层。
+langgraph==1.2.13
+
+# ⚠️ 必须显式声明，不能靠 langgraph 的传递依赖 —— 理由同上面的 python-multipart：
+#    我们用到的 ToolNode / tools_condition / create_react_agent 都**不在** langgraph 里。
+#    实测（解开 wheel 读源码）：langgraph 1.x 的根包没有 __init__.py，也没有 prebuilt 子包；
+#    prebuilt 从 1.x 起是**独立发行包** langgraph-prebuilt，由 langgraph 依赖引入。
+#    照着 0.2/0.3 时代的教程写 `from langgraph.prebuilt import ...` 会直接 ImportError。
+langgraph-prebuilt==1.1.0
+
+# LangGraph 的消息类型与工具基类（StructuredTool 等）都来自这里，我们直接 import
+langchain-core==1.6.6
+
+# 把 DeepSeek 接进 LangGraph 用的模型适配层。
+# DeepSeek 兼容 OpenAI 协议，所以用 ChatOpenAI + base_url 指向 DeepSeek 即可，
+# 和 D4「通过 OpenAI 兼容层做供应商抽象」一致。
+# ⚠️ 它是上面 openai 被迫升级的**根因**。
+langchain-openai==1.6.7
 
 # --- 测试 ---
 pytest==8.3.4

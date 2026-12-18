@@ -156,8 +156,26 @@ def _build_engine() -> AsyncEngine:
         max_overflow=settings.DATABASE_MAX_OVERFLOW,
         # 防止 MySQL 8 小时后自动断开空闲连接导致的 "server has gone away"
         pool_recycle=3600,
-        # 取连接前先探活，避免拿到已失效的连接
-        pool_pre_ping=True,
+        # ⚠️ `pool_pre_ping` 对 MySQL 是**默认关闭**的（不是省事，是必须）：
+        #
+        #    `MySQLDialect_aiomysql` 继承自 pymysql 方言，而继承来的 `do_ping`
+        #    是**同步**实现 —— 它调 `dbapi_connection.ping()`，但 aiomysql 的
+        #    连接需要 `ping(reconnect)`。于是在**每次从池里取连接**时抛：
+        #
+        #        TypeError: AsyncAdapt_aiomysql_connection.ping()
+        #                   missing 1 required positional argument: 'reconnect'
+        #
+        #    这个错**只在真的连 MySQL 时出现，而且只在取连接那一刻**，
+        #    看起来完全不像"配置项选错了"。（SQLite 分支用不到这个参数，
+        #    所以之前一直没暴露。实测踩到。）
+        #
+        #    替代保障：
+        #      - `pool_recycle=3600` 主动回收空闲连接（这是主线）
+        #      - MySQL 自己的 `wait_timeout`
+        #    `connect_args` 里再加一个 `init_command` 让服务端把超时调长，
+        #    双保险（见下）。
+        pool_pre_ping=False,
+        connect_args={"init_command": "SET SESSION wait_timeout=28800"},
     )
 
 
@@ -215,7 +233,18 @@ async def init_db() -> None:
     # 放在顶部会导致循环导入（models.user 需要从本模块导入 Base）。
     #
     # 📌 每新增一个模型，都要在这里补上导入。
-    from app.models import user, document  # noqa: F401
+    # 📌 每新增一个模型，都要在 app/models/__init__.py 里导出
+    #    （那才是真正决定建表的地方 —— 导入 app.models 包会执行它，
+    #     它会导入全部模型，从而注册到 Base.metadata）。
+    #    这里顺带列出来只是让"有哪些模型"一眼可见。
+    from app.models import (  # noqa: F401
+        user,
+        project,
+        document,
+        conversation,
+        employee,
+        leave_request,
+    )
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

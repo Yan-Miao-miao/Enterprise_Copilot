@@ -21,6 +21,7 @@ from openai import AsyncOpenAI
 
 from app.core.config import settings
 from app.core.exceptions import LLMError
+from app.core.metrics import observe_upstream
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -108,7 +109,10 @@ class DeepSeekLLM:
                 ),
             )
         except Exception as exc:
+            observe_upstream("llm", ok=False, provider="deepseek")
             raise LLMError(f"对话模型调用失败 (model={self.model})") from exc
+        else:
+            observe_upstream("llm", ok=True, provider="deepseek")
 
         # 防御：choices 为空、或 content 为 None。
         # 这两种情况都不该发生，但真发生时若直接取 [0] 会抛 IndexError，
@@ -183,7 +187,14 @@ class DeepSeekLLM:
         except LLMError:
             raise
         except Exception as exc:
+            observe_upstream("llm", ok=False, provider="deepseek")
             raise LLMError(f"流式对话失败 (model={self.model})") from exc
+        else:
+            # 流式正常走完 —— 记一次调用。
+            # ⚠️ 不记 token 数：流式响应里 usage 通常拿不到
+            #    （要 provider 显式支持 stream_options），
+            #    而"调用次数"已经能回答"钱花在哪了"。
+            observe_upstream("llm", ok=True, provider="deepseek")
 
     async def close(self) -> None:
         """释放底层 HTTP 连接池。应用关闭时必须调用。"""

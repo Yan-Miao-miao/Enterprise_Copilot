@@ -14,6 +14,29 @@ from openai import AsyncOpenAI
 
 from app.core.config import settings
 from app.core.exceptions import EmbeddingError
+from app.core.metrics import observe_upstream
+from app.core.retry import is_retryable_status, retry_async
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """embedding 的失败值不值得重试。
+
+    ⚠️ 这个判断必须放在**调用方**（只有它知道用的是哪个 SDK、
+       它的异常怎么表示"限流"）。retry 模块不该 import openai ——
+       那样它就被钉死在某个 SDK 上了。
+
+    openai SDK 的异常形状（实测 + 官方文档）：
+        - `APIStatusError` 及其子类带 `status_code`（HTTP 状态码）
+        - `APIConnectionError` / `APITimeoutError` 是**网络类**，没有 status_code
+
+    网络类也值得重试：它通常是瞬时的。
+    """
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return is_retryable_status(status)
+    return type(exc).__name__.startswith("APIConnection") or type(exc).__name__.startswith(
+        "APITimeout"
+    )
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -58,6 +81,13 @@ class SiliconFlowEmbedder:
         """
         await self._client.close()
 
+    async def _embed_batch(self, batch: list[str]):
+        """调用一次上游。"""
+        return await self._client.embeddings.create(
+            model=self.model,
+            input=batch,
+        )
+
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         """批量向量化，内部自动分批。
 
@@ -81,10 +111,17 @@ class SiliconFlowEmbedder:
             for start in range(0, total, self.batch_size):
                 batch = texts[start : start + self.batch_size]
 
-                resp = await self._client.embeddings.create(
-                    model=self.model,
-                    input=batch,
-                )
+                try:
+                    resp = await retry_async(
+                        lambda: self._embed_batch(batch),
+                        label="embedding",
+                        retry_if=_is_transient,
+                    )
+                except Exception:
+                    # 记指标（含失败）—— 免费额度也会限流，
+                    # 而"限流"在日志里和"网络抖动"长得一样，靠计数区分。
+                    observe_upstream("embedding", ok=False)
+                    raise
 
                 # 校验 1：返回条数必须与请求一致。
                 # 若服务商静默丢了一条，后面的向量就会和文本**错位** ——

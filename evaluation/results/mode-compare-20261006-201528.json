@@ -1,0 +1,56 @@
+{
+  "base": "http://127.0.0.1:8128",
+  "user_id": 32,
+  "doc_summary": {
+    "rag": {
+      "answered": 0,
+      "hits": 0,
+      "hit_rate": 0.0,
+      "top1": 0,
+      "refused": 0,
+      "avg_seconds": null,
+      "total_tool_calls": 0,
+      "errors": 1
+    },
+    "agent": {
+      "answered": 1,
+      "hits": 0,
+      "hit_rate": 0.0,
+      "top1": 0,
+      "refused": 0,
+      "avg_seconds": 10.54,
+      "total_tool_calls": 1,
+      "errors": 0
+    }
+  },
+  "business_summary": {},
+  "doc_rows": [
+    {
+      "id": "leave-01",
+      "q": "年假天数是怎么按司龄划分的？",
+      "expect_doc": "员工休假管理制度.md",
+      "rag": {
+        "error": "HTTP 502 {\"code\":\"EMBEDDING_ERROR\",\"message\":\"embed_documents 失败 (共 1 条, batch_size=32)\"}",
+        "seconds": 7.49,
+        "rank": null,
+        "hit": false
+      },
+      "agent": {
+        "seconds": 10.54,
+        "answer": "抱歉，知识库检索暂时出了点故障（返回了 EMBEDDING_ERROR），所以「年假按司龄分档」的具体规定我这次没能查到，不能凭印象给你一个可能不准的数字。\n\n建议你稍后再让我重试一次，或者直接查看员工手册/HR 制度文档里的「假期管理」章节。\n\n另外，如果你想知道的是**你自己**的情况，我可以帮你查两件事（这两个不走知识库，应该不受影响）：\n\n- 你的员工档案（入职日期、年假额度）\n- 你今年的请假记录和年假剩余天数\n\n需要的话告诉我一声，我马上查。",
+        "refused": false,
+        "truncated": false,
+        "sources": [],
+        "tool_calls": [
+          "search_knowledge_base"
+        ],
+        "tools_ok": false,
+        "steps": 2,
+        "reported_mode": "agent",
+        "rank": null,
+        "hit": false
+      }
+    }
+  ],
+  "business_rows": []
+}

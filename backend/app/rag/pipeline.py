@@ -46,8 +46,16 @@ async def process_document(document_id: int):
             # 稀疏向量（混合检索里 BM25 的那一半）在本地算 —— 中文要先分词，
             # 见 app/rag/sparse.py。和稠密向量一起写进去，检索时才能混合。
             sparse_vectors = get_sparse_encoder().encode_many([c.text for c in chunks])
+            # ⚠️ project_id 从**数据库记录**取，不从调用方传进来：
+            #    后台任务只拿到 document_id（见 Sprint 2 决策 ⑦），
+            #    多传一个参数就多一个可能与真实归属不一致的入口。
+            #    以库里的归属为准，重新处理（retry / reindex）后归属也不会漂。
             await store.upsert(
-                chunks, vectors, filename=doc.filename, sparse_vectors=sparse_vectors
+                chunks,
+                vectors,
+                project_id=doc.project_id,
+                filename=doc.filename,
+                sparse_vectors=sparse_vectors,
             )
 
             await repo.update_status(

@@ -23,7 +23,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document, DocumentStatus
+from app.models.project import Project
 from app.models.user import User
+from tests.helpers import make_document, make_project, make_user
 
 # 长度 60，模拟真实 bcrypt 哈希（这里不测密码逻辑，只求满足必填约束）
 VALID_HASH = "$2b$12$" + "x" * 53
@@ -34,36 +36,27 @@ async def _make_user(db_session: AsyncSession, username: str | None = None) -> U
 
     默认用户名带随机后缀，避免多个测试之间撞唯一约束。
     """
-    user = User(username=username or f"u_{uuid4().hex[:8]}", password_hash=VALID_HASH)
-    db_session.add(user)
-    await db_session.commit()
-    await db_session.refresh(user)
-    return user
+    return await make_user(db_session, username)
+
+
+async def _make_project(db_session: AsyncSession, user: User | None = None) -> Project:
+    return await make_project(db_session, user)
 
 
 async def _make_document(db_session: AsyncSession, **overrides: object) -> Document:
     """建一个文档记录。
 
     默认值都合法，overrides 用于让各测试只覆盖自己关心的字段。
-    checksum 默认随机，保证多次调用不会撞唯一约束。
+    checksum 默认随机，保证多次调用不会撞 (project_id, checksum) 唯一约束。
+
+    支持 `_user=` 和 `_project=` 两个特殊参数（不进 Document 字段）：
+    想验证「同一项目内 checksum 唯一」或「不同项目可以重复」时要用到。
     """
-    user = overrides.pop("_user", None) or await _make_user(db_session)
-
-    fields: dict[str, object] = {
-        "filename": "report.pdf",
-        "stored_path": f"data/uploads/2026/09/{uuid4().hex}.pdf",
-        "content_type": "application/pdf",
-        "size_bytes": 1024,
-        "checksum": uuid4().hex,
-        "uploaded_by": user.id,  # type: ignore[union-attr]
-    }
-    fields.update(overrides)
-
-    doc = Document(**fields)  # type: ignore[arg-type]
-    db_session.add(doc)
-    await db_session.commit()
-    await db_session.refresh(doc)
-    return doc
+    user = overrides.pop("_user", None)
+    project = overrides.pop("_project", None)
+    return await make_document(
+        db_session, project, user=user, **overrides  # type: ignore[arg-type]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -176,14 +169,18 @@ async def test_updated_at_column_is_named_correctly(db_session: AsyncSession) ->
 # ---------------------------------------------------------------------------
 # 唯一约束
 # ---------------------------------------------------------------------------
-async def test_checksum_must_be_unique(db_session: AsyncSession) -> None:
-    """同一个 checksum 不能插入两次 —— 这是去重机制的基础。"""
+async def test_checksum_must_be_unique_within_a_project(
+    db_session: AsyncSession,
+) -> None:
+    """同一个项目里，同一个 checksum 不能插入两次 —— 这是去重机制的基础。"""
     user = await _make_user(db_session)
+    project = await _make_project(db_session, user)
     checksum = uuid4().hex
-    await _make_document(db_session, checksum=checksum, _user=user)
+    await _make_document(db_session, checksum=checksum, _user=user, _project=project)
 
     db_session.add(
         Document(
+            project_id=project.id,
             filename="copy.pdf",
             stored_path="data/uploads/2026/09/other.pdf",
             content_type="application/pdf",
@@ -195,6 +192,35 @@ async def test_checksum_must_be_unique(db_session: AsyncSession) -> None:
     with pytest.raises(IntegrityError):
         await db_session.commit()
     await db_session.rollback()
+
+
+async def test_same_checksum_is_allowed_across_projects(
+    db_session: AsyncSession,
+) -> None:
+    """同一份文件可以同时存在于**两个不同项目**里。
+
+    ⚠️ 这是项目隔离的核心断言，不是可有可无的边界。
+
+    如果 checksum 保持全表唯一，用户把《员工手册.pdf》传进项目 B 时
+    会命中项目 A 那条记录，直接返回「文件已存在」——
+    项目 B 里**什么都没有**，但界面显示上传成功。
+    这是隔离被击穿的方式，而且不报错。
+
+    所以唯一约束必须是 (project_id, checksum) 联合唯一。
+    """
+    user = await _make_user(db_session)
+    project_a = await _make_project(db_session, user)
+    project_b = await _make_project(db_session, user)
+
+    checksum = uuid4().hex
+    doc_a = await _make_document(db_session, checksum=checksum, _project=project_a)
+    doc_b = await _make_document(db_session, checksum=checksum, _project=project_b)
+
+    assert doc_a.id != doc_b.id
+    assert doc_a.project_id != doc_b.project_id
+    # 两份记录各自属于各自的项目，删一个不影响另一个
+    assert doc_a.project_id == project_a.id
+    assert doc_b.project_id == project_b.id
 
 
 async def test_duplicate_filename_is_allowed(db_session: AsyncSession) -> None:
@@ -256,6 +282,7 @@ async def test_uploaded_by_must_reference_existing_user(
     """
     db_session.add(
         Document(
+            project_id=(await _make_project(db_session)).id,
             filename="orphan.pdf",
             stored_path=f"data/uploads/2026/09/{uuid4().hex}.pdf",
             content_type="application/pdf",

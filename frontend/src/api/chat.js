@@ -1,19 +1,32 @@
 import { request } from './client'
+import { projects } from './store'
+
+// 项目作用域参数（与会话列表/详情/删除共用）。
+// 不传时后端落到默认项目 —— 但那样切了项目还会看到老会话，所以必须带。
+function scope() {
+  return projects.currentId != null ? `project_id=${projects.currentId}` : ''
+}
+
+function withScope(path, sep) {
+  const s = scope()
+  if (!s) return path
+  return `${path}${sep}${s}`
+}
 
 export async function listConversations({ limit = 20, offset = 0 } = {}) {
-  return request(`/conversations?limit=${limit}&offset=${offset}`)
+  return request(withScope(`/conversations?limit=${limit}&offset=${offset}`, '&'))
 }
 
 export async function getConversation(id) {
-  return request(`/conversations/${id}`)
+  return request(withScope(`/conversations/${id}`, '?'))
 }
 
 export async function deleteConversation(id) {
-  return request(`/conversations/${id}`, { method: 'DELETE' })
+  return request(withScope(`/conversations/${id}`, '?'), { method: 'DELETE' })
 }
 
 /**
- * 流式提问。
+ * 流式提问（**rag 与 agent 都走这里**）。
  *
  * ⚠️ 为什么不用 EventSource：
  *     EventSource 只能发 GET，带不了请求体，也带不了
@@ -26,12 +39,21 @@ export async function deleteConversation(id) {
  *     只处理以 \n\n 结尾的完整帧，剩下的留到下一轮。
  *     这是手写 SSE 解析最容易出错的地方。
  *
+ * ⚠️ 遇到不认识的 `type` 必须**忽略**（这里天然如此：下面的分支只处理
+ *     已知类型）。协议新增事件时不该强制升级前端 —— 见 app/rag/sse.py。
+ *
+ * agent 模式的事件序列：
+ *     tool_call → tool_result（可能多轮）→ meta → delta → done
+ * 注意 `meta`（引用来源）在 agent 模式下**最后**才到 ——
+ * 因为 Knowledge 工具可能第 2 步才被调用，"引用在生成前就确定"的前提不成立。
+ *
  * @param {string} question
  * @param {number|null} conversationId
  * @param {(evt: object) => void} onEvent 每收到一个事件回调一次
  * @param {AbortSignal} signal 用于"停止生成"
+ * @param {'rag'|'agent'} mode
  */
-export async function askStream(question, conversationId, onEvent, signal) {
+export async function askStream(question, conversationId, onEvent, signal, mode = 'rag') {
   const token = localStorage.getItem('access_token')
   const res = await fetch('/api/v1/chat/stream', {
     method: 'POST',
@@ -41,6 +63,10 @@ export async function askStream(question, conversationId, onEvent, signal) {
     },
     body: JSON.stringify({
       question,
+      mode,
+      // 项目作用域：决定检索在哪个项目内、新会话归属哪个项目。
+      // 不传的话后端落到默认项目 —— 切了项目就会答非所问。
+      ...(projects.currentId != null ? { project_id: projects.currentId } : {}),
       ...(conversationId ? { conversation_id: conversationId } : {}),
     }),
     signal,

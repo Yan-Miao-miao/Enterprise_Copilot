@@ -25,6 +25,25 @@ _CJK_COMPAT_RANGES = (
 # 要清掉的控制字符，保留 \n \r \t
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
+# 「看起来是空格、但码位不是普通空格」的字符。
+#
+# ⚠️ 为什么不放进 _CONTROL_CHARS：它们**不是控制字符**，是排版字符。
+#    但效果一样：`re.sub(r"[ \t]{2,}", " ")` 匹配不到它们（它们既不是
+#    空格也不是 tab），于是一路留到 embedding 和引用原文里。
+#
+# 实测来源（两个都是真实数据）：
+#     U+00A0 (&nbsp;)   网页正文——某高校通知页 2934 字符里有 56 个（1.9%）；
+#                      Word 文档里也很常见（非断行空格）
+#     U+3000 (全角空格)  中文排版里的段落缩进
+#
+# 对检索的影响要说准确：jieba 把 U+00A0 当分隔符，
+# `encode("报名起止时间")` 与 `encode("报名\xa0\xa0\xa0起止时间")` 结果**完全一致**
+# （实测），所以关键词那一路不会坏。真正的代价是：
+#     1. embedding 文本里混入异常字符
+#     2. 引用原文展示时出现奇怪的空白
+# 属于「不报错、只是脏」的一类，趁早清掉。
+_SPACE_LIKE = re.compile(r"[\u00a0\u3000]")
+
 
 def clean_text(text: str) -> str:
     """统一整理解析出来的文本。
@@ -60,6 +79,10 @@ def clean_text(text: str) -> str:
 
     # 2) 控制字符 -> 空格（直接删会让相邻词粘在一起）
     cleaned = _CONTROL_CHARS.sub(" ", normalized)
+
+    # 2.5) 伪空格（&nbsp; / 全角空格）-> 普通空格。
+    #      必须排在下面「压掉多余空白」**之前**，否则压不掉它们。
+    cleaned = _SPACE_LIKE.sub(" ", cleaned)
 
     # 3) 压掉多余空白
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
